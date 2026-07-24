@@ -117,57 +117,62 @@ func TestHealth(t *testing.T) {
 	}
 }
 
-func TestList(t *testing.T) {
+func TestStat(t *testing.T) {
 	s, root := newTestServer(t)
 	h := s.routes()
 
-	// List the root via an ABSOLUTE dir (the primary input form now).
-	resp := do(t, h, http.MethodGet, "/list?dir="+root, authHdr())
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status %d", resp.StatusCode)
+	type statBody struct {
+		Exists bool   `json:"exists"`
+		IsDir  bool   `json:"isDir"`
+		Name   string `json:"name"`
+		Size   int64  `json:"size"`
 	}
-	var body struct {
-		Entries []entry `json:"entries"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		t.Fatal(err)
-	}
-	names := map[string]entry{}
-	for _, e := range body.Entries {
-		names[e.Name] = e
-	}
-	if _, ok := names["a.txt"]; !ok {
-		t.Fatalf("a.txt missing from listing: %+v", body.Entries)
-	}
-	if sub, ok := names["sub"]; !ok || !sub.IsDir {
-		t.Fatalf("sub dir missing or not marked dir: %+v", body.Entries)
-	}
-	if a := names["a.txt"]; a.Size != 5 || a.ModTime == "" {
-		t.Fatalf("a.txt metadata wrong: %+v", a)
+	statOf := func(path string) (int, statBody) {
+		resp := do(t, h, http.MethodGet, "/stat?path="+path, authHdr())
+		var body statBody
+		if resp.StatusCode == http.StatusOK {
+			if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return resp.StatusCode, body
 	}
 
-	// Empty dir also lists root (backward compatible).
-	resp = do(t, h, http.MethodGet, "/list?dir=", authHdr())
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("empty dir list: got %d, want 200", resp.StatusCode)
+	// An existing file (absolute path) reports exists + size + name, not a dir.
+	code, body := statOf(filepath.Join(root, "a.txt"))
+	if code != http.StatusOK || !body.Exists || body.IsDir || body.Size != 5 || body.Name != "a.txt" {
+		t.Fatalf("stat a.txt: code %d body %+v", code, body)
 	}
 
-	// Traversal on /list must 403.
-	resp = do(t, h, http.MethodGet, "/list?dir=../", authHdr())
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("traversal list: got %d, want 403", resp.StatusCode)
+	// A relative path resolves against root too.
+	code, body = statOf("sub/b.txt")
+	if code != http.StatusOK || !body.Exists || body.Size != 5 {
+		t.Fatalf("stat sub/b.txt: code %d body %+v", code, body)
 	}
 
-	// Absolute path outside root must 403.
-	resp = do(t, h, http.MethodGet, "/list?dir=/etc", authHdr())
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("absolute outside list: got %d, want 403", resp.StatusCode)
+	// A directory exists but is flagged isDir (the picker rejects those).
+	code, body = statOf("sub")
+	if code != http.StatusOK || !body.Exists || !body.IsDir {
+		t.Fatalf("stat sub: code %d body %+v", code, body)
 	}
 
-	// Listing a file (not a dir) is a 400.
-	resp = do(t, h, http.MethodGet, "/list?dir="+filepath.Join(root, "a.txt"), authHdr())
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("list of file: got %d, want 400", resp.StatusCode)
+	// A missing path inside root is a clean exists:false, not an error.
+	code, body = statOf("nope.txt")
+	if code != http.StatusOK || body.Exists {
+		t.Fatalf("stat nope.txt: code %d body %+v", code, body)
+	}
+
+	// Traversal and absolute-outside-root must 403 (no existence oracle).
+	if code, _ := statOf("../"); code != http.StatusForbidden {
+		t.Fatalf("traversal stat: got %d, want 403", code)
+	}
+	if code, _ := statOf("/etc/passwd"); code != http.StatusForbidden {
+		t.Fatalf("absolute outside stat: got %d, want 403", code)
+	}
+
+	// A NUL byte is a malformed path -> 400.
+	if code, _ := statOf("a%00.txt"); code != http.StatusBadRequest {
+		t.Fatalf("null byte stat: got %d, want 400", code)
 	}
 }
 

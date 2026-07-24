@@ -133,11 +133,13 @@ chrome.runtime.onInstalled.addListener(async () => {
 // Backend calls used by the content script
 // ---------------------------------------------------------------------------
 
-async function listDir(dir) {
-  const url = `${baseUrl()}/list?dir=${encodeURIComponent(dir || "")}`;
+// Check whether a path exists on the backend without transferring any bytes.
+// Returns { exists, isDir, name, size } (existence-only fields when absent).
+async function statPath(path) {
+  const url = `${baseUrl()}/stat?path=${encodeURIComponent(path || "")}`;
   const res = await fetch(url, { headers: authHeaders(), cache: "no-store" });
-  if (!res.ok) throw new Error(res.status === 401 ? "unauthorized (check token)" : `list failed: HTTP ${res.status}`);
-  return res.json(); // { entries: [...] }
+  if (!res.ok) throw new Error(res.status === 401 ? "unauthorized (check token)" : `stat failed: HTTP ${res.status}`);
+  return res.json(); // { exists, isDir?, name?, size? }
 }
 
 // Fetch one file and return it base64-encoded. base64 because chrome.runtime
@@ -187,9 +189,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           sendResponse({ up: h.available, authed: h.authed, root: h.root, error: h.error });
           break;
         }
-        case "list": {
-          const data = await listDir(msg.dir);
-          sendResponse({ ok: true, entries: data.entries || [] });
+        case "stat": {
+          const data = await statPath(msg.path);
+          sendResponse({ ok: true, exists: !!data.exists, isDir: !!data.isDir, name: data.name || "", size: data.size || 0 });
           break;
         }
         case "fetchFiles": {

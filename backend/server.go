@@ -24,7 +24,7 @@ type Server struct {
 	token string
 	// limiter throttles brute-force guessing of the short token.
 	limiter *failLimiter
-	// lastActive holds the UnixNano of the last *browsing* request (/list or
+	// lastActive holds the UnixNano of the last *browsing* request (/stat or
 	// /file). Availability probes (/health) deliberately do NOT update it, so
 	// the idle-shutdown timer reflects real use, not the extension's polling.
 	lastActive atomic.Int64
@@ -82,13 +82,6 @@ func (l *failLimiter) success() {
 	l.count = 0
 }
 
-type entry struct {
-	Name    string `json:"name"`
-	IsDir   bool   `json:"isDir"`
-	Size    int64  `json:"size"`
-	ModTime string `json:"modTime"` // RFC3339
-}
-
 // routes wires up the handlers behind the auth gate.
 //
 // There is deliberately NO CORS handling: the only client is the extension's
@@ -98,7 +91,7 @@ type entry struct {
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", s.handleHealth)
-	mux.HandleFunc("/list", s.handleList)
+	mux.HandleFunc("/stat", s.handleStat)
 	mux.HandleFunc("/file", s.handleFile)
 	return s.withAuth(mux)
 }
@@ -164,52 +157,48 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
+// handleStat verifies whether a caller-supplied path exists (and whether it is
+// a regular file), without transferring any bytes. It backs the picker's
+// "does this file exist?" check now that directory browsing is gone.
+//
+// A path that resolves inside root but does not exist is NOT an error here —
+// reporting existence IS the purpose — so it returns 200 with {"exists":false}.
+// Only genuine access violations (outside root, malformed) are HTTP errors, so
+// no existence oracle is opened for locations the caller may not probe.
+func (s *Server) handleStat(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	s.touch()                       // real browsing activity — keeps the daemon alive
-	dir := r.URL.Query().Get("dir") // empty => root itself; may be absolute
+	s.touch()                         // real browsing activity — keeps the daemon alive
+	path := r.URL.Query().Get("path") // may be absolute or relative to root
 
-	abs, err := resolveWithin(s.root, dir)
+	abs, err := resolveWithin(s.root, path)
 	if err != nil {
-		writeResolveError(w, err)
+		switch {
+		case err == errOutsideRoot:
+			http.Error(w, "forbidden", http.StatusForbidden)
+		case err == errBadPath:
+			http.Error(w, "bad request", http.StatusBadRequest)
+		default:
+			// Missing file, dangling link, or non-dir parent inside root: the
+			// path simply doesn't resolve to something that exists.
+			writeJSON(w, http.StatusOK, map[string]any{"exists": false})
+		}
 		return
 	}
 
 	info, err := os.Stat(abs)
 	if err != nil {
-		http.Error(w, "not found", http.StatusNotFound)
+		writeJSON(w, http.StatusOK, map[string]any{"exists": false})
 		return
 	}
-	if !info.IsDir() {
-		http.Error(w, "not a directory", http.StatusBadRequest)
-		return
-	}
-
-	dirents, err := os.ReadDir(abs)
-	if err != nil {
-		http.Error(w, "cannot read directory", http.StatusInternalServerError)
-		return
-	}
-
-	entries := make([]entry, 0, len(dirents))
-	for _, de := range dirents {
-		fi, err := de.Info()
-		if err != nil {
-			// Entry vanished between ReadDir and Info, or is unreadable. Skip.
-			continue
-		}
-		entries = append(entries, entry{
-			Name:    de.Name(),
-			IsDir:   de.IsDir(),
-			Size:    fi.Size(),
-			ModTime: fi.ModTime().UTC().Format(time.RFC3339),
-		})
-	}
-
-	writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"exists": true,
+		"isDir":  info.IsDir(),
+		"name":   filepath.Base(abs),
+		"size":   info.Size(),
+	})
 }
 
 func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {

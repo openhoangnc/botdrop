@@ -15,7 +15,7 @@ Two components:
   ┌── page ──────────────┐        window.postMessage        ┌── extension ──────┐
   │ <input type=file>    │  MAIN world  ⇄  ISOLATED world   │ service worker    │
   │  ↑ files setter      │  (patches,      (modal UI,        │  (availability,   │
-  │  ↑ synth. drop       │   injection)     chrome.runtime)  │   list, fetch)    │
+  │  ↑ synth. drop       │   injection)     chrome.runtime)  │   stat, fetch)    │
   └──────────────────────┘                        │ chrome.runtime │            │
                                                    └────────────────┘  fetch ↓   │
                                                                     127.0.0.1:8765
@@ -30,9 +30,9 @@ Two components:
       status badge/popup.
 - [x] **Interception + injection** — MAIN-world picker patches; the
       `input.files` setter + `change` dispatch (verified in a real engine).
-- [x] **Modal UI + autocomplete** — closed shadow root, page-CSS-proof styling,
-      built-in token field, `/list`-driven completion, `accept`/`multiple`,
-      Esc / click-outside cancel.
+- [x] **Modal UI + path verification** — closed shadow root, page-CSS-proof
+      styling, built-in token field, `/stat`-driven exists/is-a-file check on the
+      typed path, `multiple`, Esc / click-outside cancel.
 - [x] **Drag-and-drop** — synthesized `drop` carrying the same `DataTransfer`,
       triggered by a keyboard shortcut for input-less sites.
 
@@ -64,7 +64,7 @@ go build -o filebridge .
   exits with an error instead. (Owner lookup uses `lsof`/`ps`, verified by name
   before any kill.)
 - **Auto-shutdown after 10 min idle.** The daemon exits after 10 minutes with no
-  **browsing** request (`/list` or `/file`). Availability probes (`/health`,
+  **browsing** request (`/stat` or `/file`). Availability probes (`/health`,
   which the extension polls every 30 s) deliberately **don't** count, so idle
   really means "you stopped picking files", not "the tab is closed". Relaunch it
   when you need it again. Override the window for testing with the
@@ -72,13 +72,13 @@ go build -o filebridge .
 
 ### Endpoints
 
-All require `Authorization: Bearer <token>`. Paths (`dir`, `path`) may be
+All require `Authorization: Bearer <token>`. The `path` may be
 **absolute** (`/Users/me/Documents/pic.png`) or relative to `--root`.
 
 | method | path                 | response                                                        |
 |--------|----------------------|-----------------------------------------------------------------|
 | GET    | `/health`            | `{"ok":true,"root":"/Users/me"}`                                |
-| GET    | `/list?dir=<abs>`    | `{"entries":[{"name","isDir","size","modTime"}]}` (RFC3339 UTC) |
+| GET    | `/stat?path=<abs>`   | `{"exists":true,"isDir":false,"name":"pic.png","size":1234}` — or `{"exists":false}` if it doesn't resolve inside root |
 | GET    | `/file?path=<abs>`   | raw bytes; `Content-Type` sniffed, `Content-Length` set; `Range` supported |
 
 ### Security model
@@ -149,7 +149,7 @@ no dependencies.
   page.
 - **Backend "state" is just availability** — the service worker treats *any*
   HTTP response from the port (even a `401`) as "reachable". That availability
-  is what gates interception; the token only affects whether listing/fetching
+  is what gates interception; the token only affects whether verifying/fetching
   succeeds, handled inline in the modal. This is why a fresh install with no
   token still opens the modal (so you can paste one) instead of being stuck.
 
@@ -193,13 +193,15 @@ once the isolated world reports the port open.
 ### Using it
 
 - **File-input sites:** click the page's "choose file" control. The filebridge
-  modal opens instead of the OS dialog. Type a **full path** (autocomplete from
-  `/list`; the field is primed with your root), or click through directories.
-  `accept` filters suggestions; `multiple` lets you basket several files. Esc or
-  click-outside cancels and leaves the page input untouched.
-- **Drop-only sites (no visible input):** press **Ctrl/Cmd+Shift+F**. Pick
-  file(s); a `drop` is synthesized onto the element under your cursor. (Heuristic
-  target — hover the dropzone before firing the shortcut.)
+  modal opens instead of the OS dialog. Type a **full path** into the (empty)
+  field; it is verified against `/stat` as you type (✓ file found / ✗ no such
+  file / ✗ that's a directory) and can only be attached once it resolves to an
+  existing file. `multiple` lets you add several files (Enter or **Add** to
+  basket each, then Attach). Esc or click-outside cancels and leaves the page
+  input untouched.
+- **Drop-only sites (no visible input):** press **Ctrl/Cmd+Shift+F**. Type the
+  file path(s); a `drop` is synthesized onto the element under your cursor.
+  (Heuristic target — hover the dropzone before firing the shortcut.)
 
 ### Security caveats (honest limits)
 

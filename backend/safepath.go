@@ -72,9 +72,10 @@ func resolveWithin(root, input string) (string, error) {
 		return "", errOutsideRoot
 	}
 
-	// Layer 2 — symbolic. EvalSymlinks requires the target to exist, which is
-	// fine for /list and /file. A symlink escaping root shows up as a resolved
-	// path that fails the second containment check.
+	// Layer 2 — symbolic. EvalSymlinks requires the target to exist; /file and
+	// /stat both cope (a missing target surfaces as an IsNotExist error, which
+	// /stat maps to exists:false). A symlink escaping root shows up as a
+	// resolved path that fails the second containment check.
 	resolved, err := filepath.EvalSymlinks(candidate)
 	if err != nil {
 		// Missing file, dangling/looping link, or a non-directory parent. The

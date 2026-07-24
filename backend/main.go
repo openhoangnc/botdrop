@@ -17,7 +17,7 @@ import (
 const port = 8765
 
 // defaultIdleTimeout is how long the daemon runs without any browsing request
-// (/list or /file) before shutting itself down. Availability probes (/health)
+// (/stat or /file) before shutting itself down. Availability probes (/health)
 // don't count. Override for testing with FILEBRIDGE_IDLE (e.g. "5s").
 const defaultIdleTimeout = 10 * time.Minute
 

@@ -10,7 +10,9 @@
 //   1. Bridge: relay backend *availability* + file bytes between SW and MAIN.
 //   2. Modal: a path picker rendered in a CLOSED shadow root, fully isolated
 //      from page CSS. It also carries the token field (saved to the extension's
-//      storage). Autocomplete is driven by the backend's /list.
+//      storage). The user types a full file path; it is verified against the
+//      backend's /stat (exists? / is-a-file?) before it can be attached — there
+//      is no directory browsing.
 //   3. Trigger drop-mode via an in-page keyboard shortcut (Phase 5).
 
 (() => {
@@ -117,7 +119,7 @@
     modal = new PickerModal(opts, {
       status,
       token,
-      list: (dir) => sw({ type: "list", dir }),
+      stat: (path) => sw({ type: "stat", path }),
       onToken: async (t) => {
         await setToken(t);
         return refreshStatus(true); // SW reloads config per message
@@ -149,38 +151,6 @@
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
     return bytes.buffer;
-  }
-
-  // --- accept matching ------------------------------------------------------
-
-  const EXT_MIME = {
-    png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
-    webp: "image/webp", svg: "image/svg+xml", bmp: "image/bmp",
-    pdf: "application/pdf", txt: "text/plain", csv: "text/csv",
-    json: "application/json", md: "text/markdown", html: "text/html",
-    mp4: "video/mp4", mov: "video/quicktime", webm: "video/webm",
-    mp3: "audio/mpeg", wav: "audio/wav", zip: "application/zip",
-  };
-
-  function parseAccept(accept) {
-    return (accept || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
-  }
-
-  function acceptMatchesFile(name, tokens) {
-    if (!tokens.length) return true;
-    const dot = name.lastIndexOf(".");
-    const ext = dot >= 0 ? name.slice(dot + 1).toLowerCase() : "";
-    const mime = EXT_MIME[ext] || "";
-    for (const tok of tokens) {
-      if (tok.startsWith(".")) {
-        if (ext && "." + ext === tok) return true;
-      } else if (tok.endsWith("/*")) {
-        if (mime && mime.startsWith(tok.slice(0, -1))) return true;
-      } else if (tok.includes("/")) {
-        if (mime === tok) return true;
-      }
-    }
-    return false;
   }
 
   // The stylesheet is fully self-contained. Two layers of page-CSS isolation:
@@ -251,6 +221,9 @@
     }
     .path:focus { border-color: var(--fb-accent); }
     .hint { font-size: 11px; color: var(--fb-muted); margin: 6px 2px 0; }
+    .vstate { font-size: 12px; margin: 8px 2px 2px; min-height: 16px; font-family: var(--fb-mono); color: var(--fb-muted); }
+    .vstate.ok { color: var(--fb-ok); }
+    .vstate.bad { color: var(--fb-danger); }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
     .chip {
       display: inline-flex; align-items: center; gap: 6px; font-size: 12px;
@@ -258,16 +231,6 @@
       font-family: var(--fb-mono);
     }
     .chip button { border: none; background: transparent; color: var(--fb-muted); cursor: pointer; font-size: 12px; padding: 0 2px; font-family: var(--fb-font); }
-    .list {
-      margin-top: 8px; max-height: 260px; overflow-y: auto;
-      border: 1px solid var(--fb-border); border-radius: 8px;
-    }
-    .entry { display: flex; align-items: center; gap: 8px; padding: 7px 10px; font-size: 13px; cursor: pointer; color: var(--fb-fg); }
-    .entry.hl, .entry:hover { background: var(--fb-hover); }
-    .entry .ic { width: 16px; text-align: center; }
-    .entry .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--fb-mono); }
-    .entry .meta { font-size: 11px; color: var(--fb-muted); font-family: var(--fb-mono); }
-    .empty { padding: 12px 10px; font-size: 12px; color: var(--fb-muted); }
     .foot { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--fb-border); }
     .foot .spacer { flex: 1; }
     .err { color: var(--fb-danger); font-size: 12px; }
@@ -287,14 +250,11 @@
     constructor(opts, api) {
       this.opts = opts;
       this.api = api;
-      this.acceptTokens = parseAccept(opts.accept);
-      this.selected = [];
-      this.entries = [];
-      this.visible = [];
-      this.highlight = -1;
-      this.currentDir = "";
-      this.leafPrefix = "";
+      this.selected = [];       // multiple-mode: paths already verified + added
+      this.verifiedPath = null; // the current input, iff it verified as a file
       this.tokenTimer = null;
+      this.verifyTimer = null;
+      this.verifySeq = 0;       // guards against out-of-order /stat responses
       this.build();
       this.applyStatus(api.status, api.token);
     }
@@ -308,11 +268,15 @@
       this.shadow = shadow;
       (document.body || document.documentElement).appendChild(this.host);
 
-      const multipleHint = this.opts.mode === "drop"
-        ? "Drop mode: file(s) will be dropped onto the element under your cursor."
+      const hint = this.opts.mode === "drop"
+        ? "Drop mode: type a full file path; verified files are dropped onto the element under your cursor."
         : this.opts.multiple
-        ? "Multiple allowed — add several files, then Attach."
-        : "Pick one file.";
+        ? "Type a full file path and press Enter to add it. Repeat, then Attach."
+        : "Type the full path to one file.";
+
+      const addBtn = this.opts.multiple
+        ? `<button class="act" id="add" disabled>Add</button>`
+        : "";
 
       shadow.innerHTML = `
         <style>${STYLE}</style>
@@ -328,15 +292,16 @@
             </div>
             <div class="body">
               <input id="path" class="path" type="text" placeholder="/full/path/to/file" autocomplete="off" spellcheck="false" />
-              <div class="hint">${multipleHint}</div>
+              <div class="hint">${hint}</div>
+              <div class="vstate" id="vstate"></div>
               <div class="chips" id="chips"></div>
-              <div class="list" id="list"></div>
             </div>
             <div class="foot">
               <span class="err" id="err"></span>
               <span class="busy" id="busy"></span>
               <span class="spacer"></span>
               <button class="act" id="cancel">Cancel</button>
+              ${addBtn}
               <button class="act primary" id="ok" disabled>Attach</button>
             </div>
           </div>
@@ -347,11 +312,12 @@
       this.tokenEl = shadow.getElementById("token");
       this.tokStateEl = shadow.getElementById("tokstate");
       this.pathEl = shadow.getElementById("path");
-      this.listEl = shadow.getElementById("list");
+      this.vstateEl = shadow.getElementById("vstate");
       this.chipsEl = shadow.getElementById("chips");
       this.errEl = shadow.getElementById("err");
       this.busyEl = shadow.getElementById("busy");
       this.okEl = shadow.getElementById("ok");
+      this.addEl = shadow.getElementById("add"); // null unless multiple
       this.cancelEl = shadow.getElementById("cancel");
 
       this.backdrop.addEventListener("mousedown", (e) => {
@@ -359,6 +325,7 @@
       });
       this.cancelEl.addEventListener("click", () => this.api.onCancel());
       this.okEl.addEventListener("click", () => this.confirm());
+      if (this.addEl) this.addEl.addEventListener("click", () => this.addCurrent());
       this.pathEl.addEventListener("input", () => this.onType());
       this.pathEl.addEventListener("keydown", (e) => this.onKey(e));
       this.tokenEl.addEventListener("input", () => this.onTokenType());
@@ -382,13 +349,10 @@
         this.rootEl.textContent = "root: " + (root || "");
         this.tokStateEl.textContent = "✓ connected";
         this.tokStateEl.className = "tokstate ok";
-        // Prime the path with the root once we know it.
+        // Focus the (deliberately empty) path field once connected — no
+        // pre-filled path, no browsing: the user types the full path.
         if (!this._primed) {
           this._primed = true;
-          this.currentDir = root || "";
-          this.pathEl.value = root ? root + "/" : "";
-          this.leafPrefix = "";
-          this.refreshList(this.currentDir);
           setTimeout(() => this.pathEl.focus(), 0);
         }
       } else {
@@ -412,93 +376,50 @@
       }, 450);
     }
 
-    splitPath(val) {
-      const idx = val.lastIndexOf("/");
-      if (idx < 0) return { dir: "", prefix: val };
-      return { dir: val.slice(0, idx), prefix: val.slice(idx + 1) };
+    // Debounced verification: every keystroke re-checks the typed path against
+    // the backend's /stat. verifiedPath is set only when the path resolves to
+    // an existing regular file (never a directory or a missing path).
+    onType() {
+      clearTimeout(this.verifyTimer);
+      const val = this.pathEl.value.trim();
+      this.verifiedPath = null;
+      this.updateOk();
+      if (!val) { this.setVerify("", ""); return; }
+      this.setVerify("checking…", "");
+      const seq = ++this.verifySeq;
+      this.verifyTimer = setTimeout(() => this.verifyNow(val, seq), 300);
     }
 
-    async onType() {
-      const { dir, prefix } = this.splitPath(this.pathEl.value);
-      this.leafPrefix = prefix;
-      if (dir !== this.currentDir) {
-        this.currentDir = dir;
-        await this.refreshList(dir);
-      } else {
-        this.renderList();
+    async verifyNow(val, seq) {
+      const resp = await this.api.stat(val);
+      if (seq !== this.verifySeq) return; // a newer keystroke superseded this one
+      if (!resp || !resp.ok) {
+        this.setVerify(resp && resp.error ? resp.error : "cannot check path", "bad");
+        return;
       }
+      if (!resp.exists) { this.setVerify("✗ no such file", "bad"); return; }
+      if (resp.isDir) { this.setVerify("✗ that's a directory, not a file", "bad"); return; }
+      this.verifiedPath = val;
+      this.setVerify("✓ file found · " + humanSize(resp.size || 0), "ok");
       this.updateOk();
     }
 
-    async refreshList(dir) {
-      this.errEl.textContent = "";
-      const resp = await this.api.list(dir);
-      if (!resp || !resp.ok) {
-        this.entries = [];
-        this.errEl.textContent = resp && resp.error ? resp.error : "cannot list directory";
-      } else {
-        this.entries = resp.entries || [];
-      }
-      this.highlight = -1;
-      this.renderList();
+    setVerify(text, cls) {
+      this.vstateEl.textContent = text;
+      this.vstateEl.className = "vstate" + (cls ? " " + cls : "");
     }
 
-    filteredEntries() {
-      const prefix = (this.leafPrefix || "").toLowerCase();
-      return this.entries
-        .filter((e) => e.name.toLowerCase().startsWith(prefix))
-        .filter((e) => e.isDir || acceptMatchesFile(e.name, this.acceptTokens))
-        .sort((a, b) => (a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1));
-    }
-
-    renderList() {
-      const items = this.filteredEntries();
-      this.visible = items;
-      if (!items.length) {
-        this.listEl.innerHTML = `<div class="empty">no matching entries</div>`;
-        return;
-      }
-      this.listEl.innerHTML = "";
-      items.forEach((e, i) => {
-        const row = document.createElement("div");
-        row.className = "entry" + (i === this.highlight ? " hl" : "");
-        row.innerHTML = `<span class="ic">${e.isDir ? "📁" : "📄"}</span><span class="nm"></span><span class="meta">${e.isDir ? "" : humanSize(e.size)}</span>`;
-        row.querySelector(".nm").textContent = e.name;
-        row.addEventListener("mouseenter", () => { this.highlight = i; this.paintHighlight(); });
-        row.addEventListener("click", () => this.choose(e));
-        this.listEl.appendChild(row);
-      });
-    }
-
-    paintHighlight() {
-      const rows = this.listEl.querySelectorAll(".entry");
-      rows.forEach((r, i) => r.classList.toggle("hl", i === this.highlight));
-      const el = rows[this.highlight];
-      if (el) el.scrollIntoView({ block: "nearest" });
-    }
-
-    joinDir(name) {
-      return this.currentDir ? this.currentDir + "/" + name : name;
-    }
-
-    choose(entry) {
-      const full = this.joinDir(entry.name);
-      if (entry.isDir) {
-        this.pathEl.value = full + "/";
-        this.onType();
-        this.pathEl.focus();
-        return;
-      }
-      if (this.opts.multiple) {
-        if (!this.selected.includes(full)) this.selected.push(full);
-        this.renderChips();
-        this.pathEl.value = this.currentDir ? this.currentDir + "/" : "";
-        this.onType();
-        this.pathEl.focus();
-      } else {
-        this.selected = [full];
-        this.confirm();
-      }
+    // Multiple-mode: commit the currently-verified path as a chip and reset the
+    // field for the next entry.
+    addCurrent() {
+      if (!this.verifiedPath) return;
+      if (!this.selected.includes(this.verifiedPath)) this.selected.push(this.verifiedPath);
+      this.renderChips();
+      this.pathEl.value = "";
+      this.verifiedPath = null;
+      this.setVerify("", "");
+      this.updateOk();
+      this.pathEl.focus();
     }
 
     renderChips() {
@@ -519,45 +440,33 @@
       this.updateOk();
     }
 
-    currentTypedFile() {
-      const { prefix } = this.splitPath(this.pathEl.value);
-      const match = this.entries.find((e) => !e.isDir && e.name === prefix);
-      return match ? this.joinDir(match.name) : null;
-    }
-
     updateOk() {
-      let ok;
-      if (this.opts.multiple) ok = this.selected.length > 0;
-      else ok = !!this.currentTypedFile() || this.selected.length === 1;
+      if (this.addEl) this.addEl.disabled = !this.verifiedPath;
+      const ok = this.opts.multiple ? this.selected.length > 0 : !!this.verifiedPath;
       this.okEl.disabled = !ok;
     }
 
     onKey(e) {
-      const items = this.visible || [];
       if (e.key === "Escape") { e.preventDefault(); this.api.onCancel(); }
-      else if (e.key === "ArrowDown") { e.preventDefault(); this.highlight = Math.min(items.length - 1, this.highlight + 1); this.paintHighlight(); }
-      else if (e.key === "ArrowUp") { e.preventDefault(); this.highlight = Math.max(0, this.highlight - 1); this.paintHighlight(); }
       else if (e.key === "Enter") {
         e.preventDefault();
-        if (this.highlight >= 0 && items[this.highlight]) this.choose(items[this.highlight]);
-        else {
-          const typed = this.currentTypedFile();
-          if (typed) {
-            if (this.opts.multiple) { if (!this.selected.includes(typed)) this.selected.push(typed); this.renderChips(); }
-            else { this.selected = [typed]; this.confirm(); }
-          } else if (this.opts.multiple && this.selected.length) this.confirm();
+        if (this.opts.multiple) {
+          if (this.verifiedPath) this.addCurrent();
+          else if (this.selected.length) this.confirm();
+        } else if (this.verifiedPath) {
+          this.confirm();
         }
       }
     }
 
     confirm() {
-      if (this.opts.multiple) { if (!this.selected.length) return; }
-      else {
-        const typed = this.currentTypedFile();
-        if (typed && !this.selected.length) this.selected = [typed];
+      if (this.opts.multiple) {
         if (!this.selected.length) return;
+        this.api.onConfirm(this.selected.slice());
+      } else {
+        if (!this.verifiedPath) return;
+        this.api.onConfirm([this.verifiedPath]);
       }
-      this.api.onConfirm(this.selected.slice());
     }
 
     async withBusy(fn) {
