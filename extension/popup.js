@@ -9,6 +9,14 @@ function sw(msg) {
   });
 }
 
+const stopBtn = document.getElementById("stop");
+const msgEl = document.getElementById("msg");
+
+function setMsg(text, cls) {
+  msgEl.textContent = text || "";
+  msgEl.className = "msg" + (cls ? " " + cls : "");
+}
+
 async function render() {
   const s = await sw({ type: "getStatus" });
   const dot = document.getElementById("dot");
@@ -27,6 +35,23 @@ async function render() {
     state.textContent = "Not running";
     root.textContent = s.error ? s.error : "start the filebridge daemon";
   }
+  // Stopping requires the token, so only offer it once connected.
+  stopBtn.hidden = !(s.up && s.authed);
 }
+
+// Shut the daemon down on demand. Relaunching the CLI brings it back, so this
+// is a low-stakes local action — no extra confirmation step.
+stopBtn.addEventListener("click", async () => {
+  stopBtn.disabled = true;
+  setMsg("stopping…", "");
+  const resp = await sw({ type: "shutdown" });
+  if (resp && resp.ok) {
+    setMsg("Backend stopped. Relaunch the CLI to use it again.", "ok");
+    await render(); // reflects the now-unavailable state
+  } else {
+    setMsg((resp && resp.error) || "could not stop backend", "err");
+    stopBtn.disabled = false;
+  }
+});
 
 render();

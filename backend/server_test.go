@@ -232,6 +232,41 @@ func TestFileSecurityStatuses(t *testing.T) {
 	}
 }
 
+func TestShutdown(t *testing.T) {
+	s, _ := newTestServer(t)
+	h := s.routes()
+
+	// Wrong method is rejected and does NOT trigger a shutdown.
+	if resp := do(t, h, http.MethodGet, "/shutdown", authHdr()); resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("GET /shutdown: got %d, want 405", resp.StatusCode)
+	}
+	// Unauthenticated callers can't stop the daemon.
+	if resp := do(t, h, http.MethodPost, "/shutdown", nil); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauth POST /shutdown: got %d, want 401", resp.StatusCode)
+	}
+	select {
+	case <-s.shutdownRequested():
+		t.Fatal("shutdown was signaled before a valid request")
+	default:
+	}
+
+	// A valid POST returns 200 and signals shutdown.
+	resp := do(t, h, http.MethodPost, "/shutdown", authHdr())
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /shutdown: got %d, want 200", resp.StatusCode)
+	}
+	select {
+	case <-s.shutdownRequested():
+	default:
+		t.Fatal("shutdown channel was not closed after a valid request")
+	}
+
+	// A second call must be harmless (idempotent close, no panic).
+	if resp := do(t, h, http.MethodPost, "/shutdown", authHdr()); resp.StatusCode != http.StatusOK {
+		t.Fatalf("second POST /shutdown: got %d, want 200", resp.StatusCode)
+	}
+}
+
 func TestMethodNotAllowed(t *testing.T) {
 	s, root := newTestServer(t)
 	resp := do(t, s.routes(), http.MethodPost, "/file?path="+filepath.Join(root, "a.txt"), authHdr())

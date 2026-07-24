@@ -28,14 +28,20 @@ type Server struct {
 	// /file). Availability probes (/health) deliberately do NOT update it, so
 	// the idle-shutdown timer reflects real use, not the extension's polling.
 	lastActive atomic.Int64
+	// shutdownCh is closed by handleShutdown to request a graceful stop; main's
+	// waiter goroutine then calls httpSrv.Shutdown. shutdownOnce makes repeated
+	// /shutdown calls (or a race with idle shutdown) harmless.
+	shutdownOnce sync.Once
+	shutdownCh   chan struct{}
 }
 
 // newServer wires a Server with a sensibly-configured brute-force limiter.
 func newServer(root, token string) *Server {
 	s := &Server{
-		root:    root,
-		token:   token,
-		limiter: &failLimiter{max: 10, window: time.Minute},
+		root:       root,
+		token:      token,
+		limiter:    &failLimiter{max: 10, window: time.Minute},
+		shutdownCh: make(chan struct{}),
 	}
 	s.touch() // start the idle clock at launch
 	return s
@@ -46,6 +52,13 @@ func (s *Server) touch() { s.lastActive.Store(time.Now().UnixNano()) }
 
 // lastActivity returns the time of the last browsing request.
 func (s *Server) lastActivity() time.Time { return time.Unix(0, s.lastActive.Load()) }
+
+// shutdownRequested returns a channel that is closed when a shutdown has been
+// requested (via /shutdown). main waits on it to stop the server.
+func (s *Server) shutdownRequested() <-chan struct{} { return s.shutdownCh }
+
+// requestShutdown signals main to stop the server. Idempotent.
+func (s *Server) requestShutdown() { s.shutdownOnce.Do(func() { close(s.shutdownCh) }) }
 
 // failLimiter caps how many WRONG-token requests are honored per window. A
 // 6-digit token has only a million values, so without this a local process
@@ -93,6 +106,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/health", s.handleHealth)
 	mux.HandleFunc("/stat", s.handleStat)
 	mux.HandleFunc("/file", s.handleFile)
+	mux.HandleFunc("/shutdown", s.handleShutdown)
 	return s.withAuth(mux)
 }
 
@@ -236,6 +250,21 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 	// bytes), sets Content-Length, honors Range requests, and handles
 	// conditional/If-Modified-Since — everything the spec asks for and more.
 	http.ServeContent(w, r, filepath.Base(abs), info.ModTime(), f)
+}
+
+// handleShutdown lets the extension stop the daemon on demand instead of
+// waiting out the idle timer. It is auth-gated like everything else (only a
+// caller holding the token — i.e. the extension — can trigger it; web pages
+// can't reach it, see the CORS note on routes). POST-only, since it changes
+// state. The 200 is written BEFORE signaling so the caller sees success; the
+// actual Shutdown happens in main once the response has been flushed.
+func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "shuttingDown": true})
+	s.requestShutdown()
 }
 
 // writeResolveError maps the sentinel errors from resolveWithin to statuses.

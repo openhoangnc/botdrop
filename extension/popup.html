@@ -16,11 +16,28 @@
       code { background: #f0f2f4; padding: 1px 4px; border-radius: 4px; }
       @media (prefers-color-scheme: dark) { code { background: #161b22; } }
       .row { display: flex; align-items: center; }
+      .btn {
+        font: inherit; font-size: 12px; margin-top: 12px; width: 100%;
+        padding: 6px 10px; border-radius: 7px; cursor: pointer;
+        border: 1px solid #d0d7de; background: #fff; color: #1f2328;
+      }
+      .btn:hover:not(:disabled) { background: #f3f4f6; }
+      .btn:disabled { opacity: .5; cursor: default; }
+      .btn[hidden] { display: none; }
+      @media (prefers-color-scheme: dark) {
+        .btn { border-color: #3d444d; background: #161b22; color: #e6edf3; }
+        .btn:hover:not(:disabled) { background: #21262d; }
+      }
+      .msg { font-size: 11px; margin-top: 6px; min-height: 14px; }
+      .msg.err { color: #cf222e; } .msg.ok { color: #1a7f37; }
+      @media (prefers-color-scheme: dark) { .msg.err { color: #ff7b72; } .msg.ok { color: #3fb950; } }
     </style>
   </head>
   <body>
     <div class="row"><span class="dot down" id="dot"></span><b id="state">checking…</b></div>
     <div class="root" id="root"></div>
+    <button class="btn" id="stop" hidden>Stop backend</button>
+    <div class="msg" id="msg"></div>
     <div class="kbd">The token is entered in the picker itself.</div>
     <div class="kbd">Drop-only sites: <code>Ctrl/Cmd+Shift+F</code></div>
     <script src="popup.js"></script>

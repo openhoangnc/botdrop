@@ -80,6 +80,15 @@ func main() {
 	// Shut down after `idle` with no browsing activity.
 	go monitorIdle(httpSrv, srv, idle)
 
+	// Shut down immediately when the extension asks (POST /shutdown).
+	go func() {
+		<-srv.shutdownRequested()
+		fmt.Println("filebridge: shutdown requested by extension — stopping")
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = httpSrv.Shutdown(ctx)
+		cancel()
+	}()
+
 	// Serve returns ErrServerClosed on a clean idle shutdown — that's success.
 	if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
 		fmt.Fprintf(os.Stderr, "server stopped: %v\n", err)

@@ -155,6 +155,17 @@ async function fetchFileB64(path) {
   return { b64: arrayBufferToBase64(buf), type };
 }
 
+// Ask the backend to stop itself. POST (state-changing) with the token; a 200
+// means it's on its way down. We then mark ourselves unavailable so the UI
+// reflects it immediately rather than waiting for the next poll to time out.
+async function shutdownBackend() {
+  const res = await fetch(`${baseUrl()}/shutdown`, { method: "POST", headers: authHeaders(), cache: "no-store" });
+  if (!res.ok) throw new Error(res.status === 401 ? "unauthorized (check token)" : `shutdown failed: HTTP ${res.status}`);
+  health = { available: false, authed: false, root: null, checkedAt: Date.now(), error: "stopped" };
+  updateBadge();
+  return res.json().catch(() => ({ ok: true })); // body is best-effort
+}
+
 function arrayBufferToBase64(buf) {
   const bytes = new Uint8Array(buf);
   let binary = "";
@@ -192,6 +203,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         case "stat": {
           const data = await statPath(msg.path);
           sendResponse({ ok: true, exists: !!data.exists, isDir: !!data.isDir, name: data.name || "", size: data.size || 0 });
+          break;
+        }
+        case "shutdown": {
+          await shutdownBackend();
+          sendResponse({ ok: true });
           break;
         }
         case "fetchFiles": {

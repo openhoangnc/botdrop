@@ -69,6 +69,10 @@ go build -o filebridge .
   really means "you stopped picking files", not "the tab is closed". Relaunch it
   when you need it again. Override the window for testing with the
   `FILEBRIDGE_IDLE` env var (e.g. `FILEBRIDGE_IDLE=30s`).
+- **Stop on demand.** You don't have to wait out the idle timer — click **Stop
+  backend** in the extension popup (shown once connected) to shut the daemon
+  down immediately. It POSTs the auth-gated `/shutdown` endpoint; relaunch the
+  CLI to bring it back.
 
 ### Endpoints
 
@@ -80,6 +84,7 @@ All require `Authorization: Bearer <token>`. The `path` may be
 | GET    | `/health`            | `{"ok":true,"root":"/Users/me"}`                                |
 | GET    | `/stat?path=<abs>`   | `{"exists":true,"isDir":false,"name":"pic.png","size":1234}` — or `{"exists":false}` if it doesn't resolve inside root |
 | GET    | `/file?path=<abs>`   | raw bytes; `Content-Type` sniffed, `Content-Length` set; `Range` supported |
+| POST   | `/shutdown`          | `{"ok":true,"shuttingDown":true}`; stops the daemon gracefully after the response is sent |
 
 ### Security model
 
