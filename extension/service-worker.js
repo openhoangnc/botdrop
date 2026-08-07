@@ -148,8 +148,29 @@ chrome.runtime.onInstalled.addListener(async () => {
 async function statPath(path) {
   const url = `${baseUrl()}/stat?path=${encodeURIComponent(path || "")}`;
   const res = await fetch(url, { headers: authHeaders(), cache: "no-store" });
-  if (!res.ok) throw new Error(res.status === 401 ? "unauthorized (check token)" : `stat failed: HTTP ${res.status}`);
+  if (!res.ok) throw new Error(describeHttp(res.status, path, "stat"));
   return res.json(); // { exists, isDir?, name?, size? }
+}
+
+// Turn a status code into something that says what to DO. "fetch failed: HTTP
+// 403" makes a caller go read the daemon's source to find out it means "outside
+// --root"; saying so directly is the difference between a five-second fix and a
+// detour.
+function describeHttp(status, path, what) {
+  switch (status) {
+    case 401:
+      return "unauthorized — wrong or missing token";
+    case 403:
+      return `outside the served root: ${path} (widen --root, or use a path inside it)`;
+    case 404:
+      return `no such file: ${path}`;
+    case 400:
+      return `bad path: ${path}`;
+    case 429:
+      return "too many wrong tokens — wait a minute and retry";
+    default:
+      return `${what} failed: HTTP ${status}`;
+  }
 }
 
 // Fetch one file and return it base64-encoded. base64 because chrome.runtime
@@ -159,7 +180,7 @@ async function statPath(path) {
 async function fetchFileB64(path) {
   const url = `${baseUrl()}/file?path=${encodeURIComponent(path)}`;
   const res = await fetch(url, { headers: authHeaders(), cache: "no-store" });
-  if (!res.ok) throw new Error(res.status === 401 ? "unauthorized (check token)" : `fetch failed: HTTP ${res.status}`);
+  if (!res.ok) throw new Error(describeHttp(res.status, path, "read"));
   const type = res.headers.get("Content-Type") || "application/octet-stream";
   const buf = await res.arrayBuffer();
   return { b64: arrayBufferToBase64(buf), type };
@@ -172,11 +193,11 @@ async function listDir(path, glob) {
   if (glob) qs.set("glob", glob);
   const res = await fetch(`${baseUrl()}/list?${qs}`, { headers: authHeaders(), cache: "no-store" });
   if (!res.ok) {
-    if (res.status === 401) throw new Error("unauthorized (check token)");
-    if (res.status === 404) throw new Error("no such directory");
-    if (res.status === 400) throw new Error("not a directory (or bad glob)");
-    if (res.status === 403) throw new Error("path is outside the served root");
-    throw new Error(`list failed: HTTP ${res.status}`);
+    // 400/404 mean something more specific for a directory listing than the
+    // shared wording does, so those two stay bespoke.
+    if (res.status === 404) throw new Error(`no such directory: ${path || "(root)"}`);
+    if (res.status === 400) throw new Error(`not a directory, or bad glob: ${path || "(root)"}`);
+    throw new Error(describeHttp(res.status, path || "(root)", "list"));
   }
   return res.json(); // { dir, entries, truncated }
 }

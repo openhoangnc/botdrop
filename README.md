@@ -281,6 +281,9 @@ the modal's token field.
 | `await filebridge.status()` | `{up, authed, automation, unlocked, root, error}`. Never gated — it is how you discover what you need. |
 | `await filebridge.unlock(token)` | Authenticate this document. `{unlocked:true, root}`. |
 | `await filebridge.stat(path)` | `{exists, isDir, name, size}` |
+| `await filebridge.read(path)` | The file as UTF-8 text — no input element involved. |
+| `await filebridge.readJSON(path)` | …parsed. |
+| `await filebridge.readBytes(path)` | …as an `ArrayBuffer`. |
 | `await filebridge.list(dir?, {glob}?)` | `{dir, entries:[{name,isDir,size?}], truncated}` — sorted by name, not recursive. |
 | `await filebridge.attach(target, paths)` | Put file(s) into one `<input type=file>`. |
 | `await filebridge.attachMany(pairs)` | Many inputs, **one** round trip. |
@@ -306,7 +309,15 @@ await window.filebridge.attachMany(entries.map((e, i) => [i, `shots/en/${e.name}
 
 // a dropzone with no file input
 await window.filebridge.drop('#dropzone', 'notes.txt')
+
+// bulk data into a page whose CSP forbids eval() — no <script>, no pasting
+const config = await window.filebridge.readJSON('data/20-locales.json')
 ```
+
+`read`/`readJSON` exist because "attach a .json to a throwaway input, then call
+`.text()` on it" is the standard way to get bulk data past a strict CSP, and
+making callers fabricate a fake file input for that is silly. Reading 60 KB of
+data this way costs nothing, where pasting it into a page costs 60 KB.
 
 Each call resolves after `input.files` is set and `input`/`change` have been
 dispatched, so the page's framework has already seen the selection when your

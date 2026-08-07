@@ -323,6 +323,30 @@
     stat: (path) => rpc("stat", { path: String(path) }),
 
     /**
+     * Read a file's bytes straight into the page — no input element involved.
+     *
+     * This exists because the useful trick of "attach a .json to a throwaway
+     * input and call .text() on it" is the standard way to get bulk data into
+     * a page whose CSP forbids eval, and making callers fabricate a fake file
+     * input for that is silly (and hits the detached-element guard in attach).
+     * @returns {Promise<ArrayBuffer>}
+     */
+    async readBytes(path) {
+      const p = String(path);
+      return (await fetchByPath([p])).get(p).buffer;
+    },
+
+    /** Read a file as UTF-8 text. @returns {Promise<string>} */
+    async read(path) {
+      return new TextDecoder().decode(new Uint8Array(await api.readBytes(path)));
+    },
+
+    /** Read and parse a JSON file. @returns {Promise<any>} */
+    async readJSON(path) {
+      return JSON.parse(await api.read(path));
+    },
+
+    /**
      * List a directory's immediate children (not recursive).
      * @param {string} [dir] absolute, or relative to --root; omit for the root
      * @param {{glob?:string}} [opts] e.g. {glob:"*.png"}
