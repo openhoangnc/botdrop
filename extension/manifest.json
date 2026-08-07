@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "filebridge",
-  "version": "0.1.0",
-  "description": "Attach local files to web pages by typing a path, backed by a loopback filebridge daemon.",
+  "version": "0.2.0",
+  "description": "Attach local files to web pages by typing a path — or scripted via window.filebridge — backed by a loopback filebridge daemon.",
 
   "permissions": ["storage"],
   "host_permissions": ["http://127.0.0.1:*/*"],

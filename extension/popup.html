@@ -11,7 +11,8 @@
       @media (prefers-color-scheme: dark) { body { background: #0d1117; color: #e6edf3; } }
       .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
       .up { background: #1a7f37; } .amber { background: #b06000; } .down { background: #9aa0a6; }
-      .root { font-size: 11px; opacity: .7; margin: 8px 0; word-break: break-all; }
+      /* pre-line so the automation notice can sit on its own line under root. */
+      .root { font-size: 11px; opacity: .7; margin: 8px 0; word-break: break-all; white-space: pre-line; }
       .kbd { font-size: 11px; opacity: .7; margin-top: 8px; }
       code { background: #f0f2f4; padding: 1px 4px; border-radius: 4px; }
       @media (prefers-color-scheme: dark) { code { background: #161b22; } }

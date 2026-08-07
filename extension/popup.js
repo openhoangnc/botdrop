@@ -24,8 +24,14 @@ async function render() {
   const root = document.getElementById("root");
   if (s.up && s.authed) {
     dot.className = "dot up";
-    state.textContent = "Connected";
-    root.textContent = "root: " + (s.root || "");
+    // Automation is the looser mode — say so plainly here, because this popup
+    // is the only place an operator can notice it is on without reading the
+    // daemon's stdout.
+    state.textContent = s.automation ? "Connected — automation ON" : "Connected";
+    root.textContent =
+      "root: " +
+      (s.root || "") +
+      (s.automation ? "\nPage scripts may attach files after unlocking with the token." : "");
   } else if (s.up) {
     dot.className = "dot amber";
     state.textContent = "Running — token needed";

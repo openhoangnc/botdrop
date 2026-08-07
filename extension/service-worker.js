@@ -27,7 +27,7 @@ let config = { token: "" };
  * authed:    the token was accepted (200 from /health).
  * root:      the served root, known only when authed.
  */
-let health = { available: false, authed: false, root: null, checkedAt: 0, error: null };
+let health = { available: false, authed: false, automation: false, root: null, checkedAt: 0, error: null };
 
 // ---------------------------------------------------------------------------
 // Config
@@ -78,14 +78,24 @@ async function pollHealth(force = false) {
     });
     if (res.ok) {
       const body = await res.json();
-      health = { available: true, authed: true, root: body.root || null, checkedAt: Date.now(), error: null };
+      health = {
+        available: true,
+        authed: true,
+        // Older daemons have no `automation` field; absent means off, which is
+        // the safe default — the API stays inert rather than opening up.
+        automation: body.automation === true,
+        root: body.root || null,
+        checkedAt: Date.now(),
+        error: null,
+      };
     } else {
-      health = { available: true, authed: false, root: null, checkedAt: Date.now(), error: `HTTP ${res.status}` };
+      health = { available: true, authed: false, automation: false, root: null, checkedAt: Date.now(), error: `HTTP ${res.status}` };
     }
   } catch (err) {
     health = {
       available: false,
       authed: false,
+      automation: false,
       root: null,
       checkedAt: Date.now(),
       error: err && err.name === "AbortError" ? "timeout" : String((err && err.message) || err),
@@ -155,6 +165,52 @@ async function fetchFileB64(path) {
   return { b64: arrayBufferToBase64(buf), type };
 }
 
+// List a directory's immediate children. Used only by the automation API —
+// the manual picker has no browsing.
+async function listDir(path, glob) {
+  const qs = new URLSearchParams({ path: path || "" });
+  if (glob) qs.set("glob", glob);
+  const res = await fetch(`${baseUrl()}/list?${qs}`, { headers: authHeaders(), cache: "no-store" });
+  if (!res.ok) {
+    if (res.status === 401) throw new Error("unauthorized (check token)");
+    if (res.status === 404) throw new Error("no such directory");
+    if (res.status === 400) throw new Error("not a directory (or bad glob)");
+    if (res.status === 403) throw new Error("path is outside the served root");
+    throw new Error(`list failed: HTTP ${res.status}`);
+  }
+  return res.json(); // { dir, entries, truncated }
+}
+
+// Verify a candidate token against the daemon and, if it is right, adopt it.
+// This is what lets window.filebridge.unlock() double as first-time setup: a
+// browser profile that has never seen the picker still ends up connected.
+// We deliberately do NOT store a token that failed — a bad guess must not
+// knock out a working stored one.
+async function unlockWithToken(token) {
+  const candidate = String(token || "").trim();
+  if (!candidate) throw new Error("no token given");
+  const res = await fetch(`${baseUrl()}/health`, {
+    headers: { Authorization: `Bearer ${candidate}` },
+    cache: "no-store",
+  });
+  if (res.status === 429) throw new Error("too many wrong tokens — wait a minute and retry");
+  if (!res.ok) throw new Error("wrong token");
+  const body = await res.json();
+  if (body.automation !== true) throw new Error("automation is disabled — restart the daemon with --automation");
+  await chrome.storage.local.set({ token: candidate });
+  config.token = candidate;
+  health = {
+    available: true,
+    authed: true,
+    automation: true,
+    root: body.root || null,
+    checkedAt: Date.now(),
+    error: null,
+  };
+  updateBadge();
+  return { root: health.root };
+}
+
 // Ask the backend to stop itself. POST (state-changing) with the token; a 200
 // means it's on its way down. We then mark ourselves unavailable so the UI
 // reflects it immediately rather than waiting for the next poll to time out.
@@ -192,12 +248,22 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       switch (msg && msg.type) {
         case "getStatus": {
           const h = await pollHealth(false);
-          sendResponse({ up: h.available, authed: h.authed, root: h.root, error: h.error });
+          sendResponse({ up: h.available, authed: h.authed, automation: h.automation, root: h.root, error: h.error });
           break;
         }
         case "ping": {
           const h = await pollHealth(true);
-          sendResponse({ up: h.available, authed: h.authed, root: h.root, error: h.error });
+          sendResponse({ up: h.available, authed: h.authed, automation: h.automation, root: h.root, error: h.error });
+          break;
+        }
+        case "unlock": {
+          const { root } = await unlockWithToken(msg.token);
+          sendResponse({ ok: true, root });
+          break;
+        }
+        case "list": {
+          const data = await listDir(msg.path, msg.glob);
+          sendResponse({ ok: true, dir: data.dir, entries: data.entries || [], truncated: !!data.truncated });
           break;
         }
         case "stat": {

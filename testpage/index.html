@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>filebridge test harness</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        max-width: 860px; margin: 32px auto; padding: 0 20px; line-height: 1.5;
+      }
+      h1 { font-size: 20px; margin-bottom: 4px; }
+      .sub { opacity: .7; font-size: 13px; margin-top: 0; }
+      fieldset { border: 1px solid rgba(128,128,128,.4); border-radius: 10px; margin: 18px 0; padding: 14px 16px; }
+      legend { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; opacity: .8; }
+      .slots { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+      .slot { border: 1px dashed rgba(128,128,128,.45); border-radius: 8px; padding: 8px 10px; font-size: 12px; }
+      .slot b { font-family: ui-monospace, Menlo, monospace; font-size: 11px; opacity: .75; }
+      .got { display: block; margin-top: 4px; font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: #1a7f37; min-height: 15px; }
+      @media (prefers-color-scheme: dark) { .got { color: #3fb950; } }
+      #zone {
+        border: 2px dashed rgba(128,128,128,.6); border-radius: 10px; padding: 26px;
+        text-align: center; font-size: 13px; opacity: .85;
+      }
+      #zone.hot { border-color: #1f6feb; }
+      pre {
+        background: rgba(128,128,128,.12); padding: 10px 12px; border-radius: 8px;
+        font-size: 11.5px; overflow-x: auto; white-space: pre-wrap; word-break: break-word;
+      }
+      code { font-size: 12px; background: rgba(128,128,128,.15); padding: 1px 5px; border-radius: 4px; }
+    </style>
+  </head>
+  <body>
+    <h1>filebridge test harness</h1>
+    <p class="sub">
+      Manual + scripted checks for the extension. Serve over http (not
+      <code>file://</code>) so content scripts run:
+      <code>python3 -m http.server 8931 --directory testpage</code>
+    </p>
+
+    <fieldset>
+      <legend>Eight upload slots</legend>
+      <div class="slots" id="slots"></div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Multiple-file input</legend>
+      <input type="file" id="multi" multiple />
+      <span class="got" id="got-multi"></span>
+    </fieldset>
+
+    <fieldset>
+      <legend>Dropzone (no file input)</legend>
+      <div id="zone">Drop files here — or <code>window.filebridge.drop('#zone', paths)</code></div>
+      <span class="got" id="got-zone"></span>
+    </fieldset>
+
+    <fieldset>
+      <legend>State</legend>
+      <pre id="log">(no events yet)</pre>
+    </fieldset>
+
+    <script>
+      // Everything below is plain page script: the harness must not depend on
+      // the extension, so that "extension absent" is a visible, testable state.
+      const log = document.getElementById("log");
+      const lines = [];
+      function say(msg) {
+        lines.push(new Date().toLocaleTimeString() + "  " + msg);
+        log.textContent = lines.slice(-14).join("\n");
+      }
+
+      function describe(files) {
+        return Array.from(files).map((f) => `${f.name} (${f.size}B, ${f.type || "?"})`).join(", ");
+      }
+
+      // Build 8 slots, mirroring the shape of a real listing editor.
+      const slots = document.getElementById("slots");
+      for (let i = 0; i < 8; i++) {
+        const wrap = document.createElement("div");
+        wrap.className = "slot";
+        wrap.innerHTML = `<b>slot ${i}</b><br /><input type="file" data-slot="${i}" /><span class="got"></span>`;
+        slots.appendChild(wrap);
+      }
+
+      // A single delegated listener proves the events a real framework needs
+      // (input + change, bubbling) actually fire.
+      document.addEventListener("change", (e) => {
+        const el = e.target;
+        if (!(el instanceof HTMLInputElement) || el.type !== "file") return;
+        const out =
+          el.id === "multi" ? document.getElementById("got-multi") : el.parentElement.querySelector(".got");
+        const text = el.files.length ? describe(el.files) : "(cleared)";
+        if (out) out.textContent = text;
+        say(`change on ${el.dataset.slot != null ? "slot " + el.dataset.slot : "#" + el.id}: ${text}`);
+      });
+
+      const zone = document.getElementById("zone");
+      zone.addEventListener("dragover", (e) => { e.preventDefault(); zone.classList.add("hot"); });
+      zone.addEventListener("dragleave", () => zone.classList.remove("hot"));
+      zone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        zone.classList.remove("hot");
+        const text = describe(e.dataTransfer.files);
+        document.getElementById("got-zone").textContent = text;
+        say("drop on #zone: " + text);
+      });
+
+      // Report whether the API showed up, so a failed extension load is obvious
+      // rather than looking like an API bug.
+      window.addEventListener("load", () => {
+        say(window.filebridge ? "window.filebridge present (v" + window.filebridge.version + ")" : "window.filebridge ABSENT — extension not loaded on this page");
+      });
+
+      // Convenience for manual poking in devtools.
+      window.report = () =>
+        Array.from(document.querySelectorAll('input[type="file"]')).map((el, i) => ({
+          i,
+          id: el.id || null,
+          slot: el.dataset.slot ?? null,
+          files: Array.from(el.files).map((f) => `${f.name}:${f.size}`),
+        }));
+    </script>
+  </body>
+</html>

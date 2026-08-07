@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,6 +18,22 @@ type Server struct {
 	// root is the canonical (EvalSymlinks-applied) absolute root directory.
 	// Every path the caller supplies must resolve inside this.
 	root string
+	// automation advertises (via /health) that the operator started the daemon
+	// with --automation, i.e. that page scripts may drive filebridge through
+	// window.filebridge after unlocking with the token.
+	//
+	// NOTE: this flag is an ADVERTISEMENT, not an enforcement point. The daemon
+	// serves /file to the extension either way — it has to, because the manual
+	// picker needs it. The gate that actually keeps page scripts out lives in
+	// the extension, which only exposes window.filebridge when this is true.
+	// The daemon's job here is to make the operator's intent unambiguous and to
+	// log what gets read while the looser mode is on.
+	automation bool
+	// idle is the configured inactivity window, reported by /health so a client
+	// can tell how long it has before the daemon stops itself.
+	idle time.Duration
+	// startedAt is used only for /health's uptime field.
+	startedAt time.Time
 	// token is the CANONICAL bearer token (digits only) required on every
 	// request. It is a short, OTP-style secret (see generateToken); incoming
 	// tokens are normalized to digits before comparison, so "123-456",
@@ -42,6 +59,8 @@ func newServer(root, token string) *Server {
 		token:      token,
 		limiter:    &failLimiter{max: 10, window: time.Minute},
 		shutdownCh: make(chan struct{}),
+		idle:       defaultIdleTimeout,
+		startedAt:  time.Now(),
 	}
 	s.touch() // start the idle clock at launch
 	return s
@@ -105,6 +124,7 @@ func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", s.handleHealth)
 	mux.HandleFunc("/stat", s.handleStat)
+	mux.HandleFunc("/list", s.handleList)
 	mux.HandleFunc("/file", s.handleFile)
 	mux.HandleFunc("/shutdown", s.handleShutdown)
 	return s.withAuth(mux)
@@ -165,9 +185,98 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	// idleRemaining lets a caller see how close the daemon is to stopping itself
+	// without having to keep its own clock.
+	remaining := s.idle - time.Since(s.lastActivity())
+	if remaining < 0 {
+		remaining = 0
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":   true,
-		"root": s.root,
+		"ok":            true,
+		"root":          s.root,
+		"version":       version,
+		"automation":    s.automation,
+		"idleSeconds":   int(s.idle.Seconds()),
+		"idleRemaining": int(remaining.Seconds()),
+		"uptimeSeconds": int(time.Since(s.startedAt).Seconds()),
+	})
+}
+
+// maxListEntries caps a single /list response. A directory with more entries
+// than this is truncated rather than refused, and the response says so — the
+// caller is picking a file to attach, not mirroring a filesystem.
+const maxListEntries = 2000
+
+// handleList returns the immediate children of a directory inside root. It
+// exists so an automation client can discover files without shelling out; the
+// manual picker does not use it. Deliberately NOT recursive, and gated by the
+// same auth and containment rules as every other path-taking endpoint.
+func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	s.touch()
+	q := r.URL.Query()
+	path := q.Get("path") // may be absolute or relative to root; "" means root
+	glob := q.Get("glob") // optional filepath.Match pattern, matched on the name
+
+	// Reject a bad pattern up front so the caller gets 400 rather than an empty
+	// listing that looks like "no matches".
+	if glob != "" {
+		if _, err := filepath.Match(glob, "probe"); err != nil {
+			http.Error(w, "bad glob", http.StatusBadRequest)
+			return
+		}
+	}
+
+	abs, err := resolveWithin(s.root, path)
+	if err != nil {
+		writeResolveError(w, err)
+		return
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if !info.IsDir() {
+		http.Error(w, "not a directory", http.StatusBadRequest)
+		return
+	}
+
+	des, err := os.ReadDir(abs)
+	if err != nil {
+		http.Error(w, "cannot read directory", http.StatusInternalServerError)
+		return
+	}
+
+	entries := make([]map[string]any, 0, len(des))
+	truncated := false
+	for _, de := range des {
+		name := de.Name()
+		if glob != "" {
+			ok, _ := filepath.Match(glob, name)
+			if !ok {
+				continue
+			}
+		}
+		if len(entries) >= maxListEntries {
+			truncated = true
+			break
+		}
+		e := map[string]any{"name": name, "isDir": de.IsDir()}
+		if fi, err := de.Info(); err == nil && !de.IsDir() {
+			e["size"] = fi.Size()
+		}
+		entries = append(entries, e)
+	}
+	// os.ReadDir already returns entries sorted by filename; keep that order so
+	// a caller can rely on it (the screenshot sets are numbered for exactly this).
+	writeJSON(w, http.StatusOK, map[string]any{
+		"dir":       abs,
+		"entries":   entries,
+		"truncated": truncated,
 	})
 }
 
@@ -245,6 +354,14 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
+
+	// In --automation mode a page script can cause reads without anyone typing
+	// a path, so every read is echoed to stdout. That log IS the operator's
+	// visibility into what the looser mode did; without it an unattended agent
+	// (or a hostile tab) reads files with no trace at all.
+	if s.automation {
+		log.Printf("read %s (%d bytes)", abs, info.Size())
+	}
 
 	// http.ServeContent sniffs the Content-Type (extension first, then content
 	// bytes), sets Content-Length, honors Range requests, and handles

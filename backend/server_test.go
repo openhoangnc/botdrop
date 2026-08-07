@@ -274,3 +274,187 @@ func TestMethodNotAllowed(t *testing.T) {
 		t.Fatalf("POST /file got %d, want 405", resp.StatusCode)
 	}
 }
+
+// --- /list ----------------------------------------------------------------
+//
+// /list exists for automation clients (window.filebridge.list), which discover
+// files instead of having a human type each path. It is still bound by the same
+// auth and containment rules as /stat and /file, so those are asserted here too
+// rather than assumed from the other endpoints' tests.
+
+func listBody(t *testing.T, h http.Handler, target string) map[string]any {
+	t.Helper()
+	resp := do(t, h, http.MethodGet, target, authHdr())
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("GET %s: got %d (%s), want 200", target, resp.StatusCode, b)
+	}
+	var out map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	return out
+}
+
+func listNames(t *testing.T, body map[string]any) []string {
+	t.Helper()
+	raw, ok := body["entries"].([]any)
+	if !ok {
+		t.Fatalf("entries missing or wrong type: %#v", body["entries"])
+	}
+	names := make([]string, 0, len(raw))
+	for _, e := range raw {
+		m, ok := e.(map[string]any)
+		if !ok {
+			t.Fatalf("entry wrong type: %#v", e)
+		}
+		names = append(names, m["name"].(string))
+	}
+	return names
+}
+
+func TestListRoot(t *testing.T) {
+	s, _ := newTestServer(t)
+	h := s.routes()
+
+	// An empty path means the root itself.
+	got := listNames(t, listBody(t, h, "/list"))
+	want := []string{"a.txt", "pic.png", "sub"} // os.ReadDir sorts by name
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got %v, want %v (order matters — callers rely on it)", got, want)
+		}
+	}
+}
+
+func TestListMarksDirectoriesAndSizes(t *testing.T) {
+	s, _ := newTestServer(t)
+	body := listBody(t, s.routes(), "/list")
+	for _, e := range body["entries"].([]any) {
+		m := e.(map[string]any)
+		switch m["name"] {
+		case "sub":
+			if m["isDir"] != true {
+				t.Fatalf("sub should be isDir")
+			}
+			if _, has := m["size"]; has {
+				t.Fatalf("directories should not report a size")
+			}
+		case "a.txt":
+			if m["isDir"] != false {
+				t.Fatalf("a.txt should not be isDir")
+			}
+			if m["size"].(float64) != 5 { // "hello"
+				t.Fatalf("a.txt size = %v, want 5", m["size"])
+			}
+		}
+	}
+}
+
+func TestListSubdirectoryAndGlob(t *testing.T) {
+	s, _ := newTestServer(t)
+	h := s.routes()
+
+	if got := listNames(t, listBody(t, h, "/list?path=sub")); len(got) != 1 || got[0] != "b.txt" {
+		t.Fatalf("sub listing = %v, want [b.txt]", got)
+	}
+	if got := listNames(t, listBody(t, h, "/list?path=&glob=*.png")); len(got) != 1 || got[0] != "pic.png" {
+		t.Fatalf("glob *.png = %v, want [pic.png]", got)
+	}
+	// A glob that matches nothing is an empty list, not an error.
+	if got := listNames(t, listBody(t, h, "/list?glob=*.nope")); len(got) != 0 {
+		t.Fatalf("glob *.nope = %v, want []", got)
+	}
+}
+
+func TestListErrors(t *testing.T) {
+	s, _ := newTestServer(t)
+	h := s.routes()
+
+	tests := []struct {
+		name   string
+		target string
+		want   int
+	}{
+		{"a file is not a directory", "/list?path=a.txt", http.StatusBadRequest},
+		{"missing directory", "/list?path=nope", http.StatusNotFound},
+		{"escape via ..", "/list?path=../..", http.StatusForbidden},
+		{"absolute path outside root", "/list?path=/etc", http.StatusForbidden},
+		{"malformed glob", "/list?glob=%5B", http.StatusBadRequest}, // "["
+		{"NUL byte", "/list?path=a%00b", http.StatusBadRequest},
+		{"POST not allowed", "", http.StatusMethodNotAllowed},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			method, target := http.MethodGet, tc.target
+			if target == "" {
+				method, target = http.MethodPost, "/list"
+			}
+			resp := do(t, h, method, target, authHdr())
+			if resp.StatusCode != tc.want {
+				t.Fatalf("got %d, want %d", resp.StatusCode, tc.want)
+			}
+		})
+	}
+}
+
+func TestListRequiresAuth(t *testing.T) {
+	s, _ := newTestServer(t)
+	resp := do(t, s.routes(), http.MethodGet, "/list", nil)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("got %d, want 401 — /list must not be a way around the token", resp.StatusCode)
+	}
+}
+
+// --- /health --------------------------------------------------------------
+
+func TestHealthReportsAutomationAndVersion(t *testing.T) {
+	s, _ := newTestServer(t)
+
+	// Default: automation off. The extension keys window.filebridge off this
+	// field, so a wrong default silently exposes local files to every page.
+	var off map[string]any
+	resp := do(t, s.routes(), http.MethodGet, "/health", authHdr())
+	if err := json.NewDecoder(resp.Body).Decode(&off); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if off["automation"] != false {
+		t.Fatalf("automation = %v, want false by default", off["automation"])
+	}
+	if off["version"] != version {
+		t.Fatalf("version = %v, want %q", off["version"], version)
+	}
+	if off["root"] != s.root {
+		t.Fatalf("root = %v, want %q", off["root"], s.root)
+	}
+
+	s.automation = true
+	var on map[string]any
+	resp = do(t, s.routes(), http.MethodGet, "/health", authHdr())
+	if err := json.NewDecoder(resp.Body).Decode(&on); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if on["automation"] != true {
+		t.Fatalf("automation = %v, want true once set", on["automation"])
+	}
+}
+
+// /health must stay a pure availability probe: the extension polls it every 30s
+// and that must never look like activity, or the daemon never idles out.
+func TestHealthDoesNotCountAsActivity(t *testing.T) {
+	s, _ := newTestServer(t)
+	h := s.routes()
+
+	s.lastActive.Store(1) // pretend the last real activity was long ago
+	do(t, h, http.MethodGet, "/health", authHdr())
+	if s.lastActive.Load() != 1 {
+		t.Fatal("/health touched the idle clock; the 30s poll would keep the daemon alive forever")
+	}
+	do(t, h, http.MethodGet, "/list", authHdr())
+	if s.lastActive.Load() == 1 {
+		t.Fatal("/list should count as browsing activity")
+	}
+}

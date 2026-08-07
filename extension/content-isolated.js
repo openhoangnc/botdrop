@@ -8,12 +8,22 @@
 //
 // Duties:
 //   1. Bridge: relay backend *availability* + file bytes between SW and MAIN.
-//   2. Modal: a path picker rendered in a CLOSED shadow root, fully isolated
+//   2. Modal: a path picker rendered in an OPEN shadow root, fully isolated
 //      from page CSS. It also carries the token field (saved to the extension's
 //      storage). The user types a full file path; it is verified against the
 //      backend's /stat (exists? / is-a-file?) before it can be attached — there
 //      is no directory browsing.
 //   3. Trigger drop-mode via an in-page keyboard shortcut (Phase 5).
+//   4. Serve the window.filebridge RPCs for MAIN, including the unlock that
+//      gates them.
+//
+// The shadow root is OPEN (it was closed until 0.2.0). Closed only hides
+// `.shadowRoot` from scripts; it contributes nothing to the CSS isolation that
+// matters here — `:host { all: initial }` plus the re-declared inheritables do
+// all of that, and they work identically either way. Closed did, however, make
+// the modal invisible to anything driving the page programmatically, which
+// forced screenshot-and-click automation. Open costs no isolation and makes
+// the picker scriptable, so: open, with stable ids to aim at.
 
 (() => {
   "use strict";
@@ -23,8 +33,15 @@
 
   // up = backend available (port open). authed = token accepted. root known
   // only when authed. Interception is gated on `up`; the token is entered here.
-  let status = { up: false, authed: false, root: null, error: null };
+  // automation = the daemon was started with --automation, which is what makes
+  // the window.filebridge API usable at all.
+  let status = { up: false, authed: false, automation: false, root: null, error: null };
   let modal = null;
+
+  // Per-DOCUMENT unlock for the automation API. Deliberately not persisted:
+  // every page load must present the token again, so a stale tab cannot keep
+  // read access to --root after the operator has moved on.
+  let unlocked = false;
 
   function randId() {
     const a = new Uint8Array(16);
@@ -63,6 +80,7 @@
     status = {
       up: !!resp.up,
       authed: !!resp.authed,
+      automation: !!resp.automation,
       root: resp.root || null,
       error: resp.error || null,
     };
@@ -89,8 +107,112 @@
     if (!d || d.source !== TAG || d.channelId !== channelId) return;
     if (d.kind === "open") {
       openModal({ mode: "input", inputId: d.inputId, nonce: d.nonce, accept: d.accept || "", multiple: !!d.multiple });
+    } else if (d.kind === "rpc") {
+      handleRpc(d);
     }
   });
+
+  // --- Automation RPC (window.filebridge) ----------------------------------
+  //
+  // MAIN can't touch chrome.*, so every API call lands here. Two gates before
+  // anything reads a file: the daemon must advertise --automation, and this
+  // document must have presented the token. `status` and `unlock` are exempt —
+  // they are how a caller discovers and passes those gates.
+
+  async function handleRpc(d) {
+    const reply = (ok, payload) =>
+      toMain("rpc-result", Object.assign({ id: d.id, ok }, ok ? { result: payload } : { error: payload }));
+    try {
+      reply(true, await dispatchRpc(d.method, d.args || {}));
+    } catch (err) {
+      reply(false, String((err && err.message) || err));
+    }
+  }
+
+  async function dispatchRpc(method, args) {
+    if (method === "status") {
+      const st = await refreshStatus(true);
+      return {
+        up: st.up,
+        authed: st.authed,
+        automation: st.automation,
+        unlocked,
+        root: st.root,
+        error: st.error,
+      };
+    }
+
+    if (method === "unlock") {
+      const st = await refreshStatus(true);
+      if (!st.up) throw new Error("filebridge: daemon is not running on 127.0.0.1:8765");
+      // Deliberately NOT gated on st.automation here. That field is only
+      // readable once the extension is already authed, so checking it would
+      // refuse exactly the cases unlock exists for — a fresh profile with no
+      // token, or a stored token left over from a previous daemon. The SW's
+      // unlockWithToken re-reads /health with the candidate and raises the
+      // automation error itself, which is both correct and better-informed.
+      //
+      // Verifying against the daemon (rather than against a locally-stored
+      // token) means unlock() also PROVISIONS: a fresh browser profile needs no
+      // trip through the modal's token field. Wrong guesses are throttled by
+      // the daemon's own limiter, which is what keeps 6 digits sufficient.
+      const resp = await sw({ type: "unlock", token: args.token || "" });
+      if (!resp || !resp.ok) throw new Error((resp && resp.error) || "filebridge: unlock failed");
+      unlocked = true;
+      await refreshStatus(true);
+      return { unlocked: true, root: resp.root || null };
+    }
+
+    requireUnlocked();
+
+    switch (method) {
+      case "stat": {
+        const r = await sw({ type: "stat", path: args.path || "" });
+        if (!r || !r.ok) throw new Error((r && r.error) || "stat failed");
+        return { exists: !!r.exists, isDir: !!r.isDir, name: r.name || "", size: r.size || 0 };
+      }
+      case "list": {
+        const r = await sw({ type: "list", path: args.path || "", glob: args.glob || "" });
+        if (!r || !r.ok) throw new Error((r && r.error) || "list failed");
+        return { dir: r.dir, entries: r.entries || [], truncated: !!r.truncated };
+      }
+      case "fetchFiles": {
+        const paths = Array.isArray(args.paths) ? args.paths : [];
+        if (!paths.length) throw new Error("filebridge: no paths given");
+        const r = await sw({ type: "fetchFiles", paths });
+        if (!r || !r.ok) throw new Error((r && r.error) || "could not read files");
+        // Decode here, in this realm, then hand ArrayBuffers to MAIN — structured
+        // clone preserves them, and MAIN needs page-realm binaries anyway.
+        // Carry `path` through so MAIN can correlate by identity instead of by
+        // array position — dedup upstream means the two orders are equal today,
+        // but a silent mismatch here would attach the WRONG file, which is the
+        // kind of bug nobody notices until it is published.
+        return {
+          files: r.files.map((f) => ({
+            path: f.path,
+            name: f.name,
+            type: f.type,
+            buffer: base64ToArrayBuffer(f.b64),
+          })),
+        };
+      }
+      default:
+        throw new Error(`filebridge: unknown method ${method}`);
+    }
+  }
+
+  // Unlock is checked FIRST because it is the actionable step, and because a
+  // successful unlock already proves automation was on — so "locked" is never
+  // the wrong advice, whereas "automation is disabled" can be (status.automation
+  // reads false whenever the extension simply isn't authed yet).
+  function requireUnlocked() {
+    if (!unlocked) {
+      throw new Error('filebridge: locked — call await window.filebridge.unlock("<token>") first');
+    }
+    if (!status.automation) {
+      throw new Error("filebridge: automation is disabled — restart the daemon with --automation");
+    }
+  }
 
   // --- Phase 5 trigger: keyboard shortcut for drop-only sites ---------------
   // Ctrl+Shift+F (Cmd+Shift+F on macOS). Needs the daemon reachable.
@@ -260,11 +382,15 @@
     }
 
     build() {
-      // Host + CLOSED shadow root. mode:"closed" also hides the root from page
-      // scripts (element.shadowRoot returns null to them).
+      // Host + OPEN shadow root, with a stable id. Open so that a script can
+      // reach the fields (document.getElementById("filebridge-modal")
+      // .shadowRoot.querySelector('[data-fb="path"]')) instead of having to aim
+      // clicks at screen coordinates; see the note at the top of this file for
+      // why that costs no CSS isolation.
       this.host = document.createElement("div");
+      this.host.id = "filebridge-modal";
       this.host.style.cssText = "all: initial;";
-      const shadow = this.host.attachShadow({ mode: "closed" });
+      const shadow = this.host.attachShadow({ mode: "open" });
       this.shadow = shadow;
       (document.body || document.documentElement).appendChild(this.host);
 
@@ -275,34 +401,34 @@
         : "Type the full path to one file.";
 
       const addBtn = this.opts.multiple
-        ? `<button class="act" id="add" disabled>Add</button>`
+        ? `<button class="act" id="add" data-fb="add" disabled>Add</button>`
         : "";
 
       shadow.innerHTML = `
         <style>${STYLE}</style>
-        <div class="backdrop">
-          <div class="panel" role="dialog" aria-label="filebridge file picker">
+        <div class="backdrop" data-fb="backdrop">
+          <div class="panel" role="dialog" aria-label="filebridge file picker" data-fb="panel">
             <div class="head">
               <div class="title">filebridge — attach a local file</div>
               <div class="tokrow">
-                <input id="token" type="text" placeholder="token, e.g. 123-456" autocomplete="off" spellcheck="false" />
-                <span class="tokstate" id="tokstate"></span>
+                <input id="token" data-fb="token" type="text" placeholder="token, e.g. 123-456" autocomplete="off" spellcheck="false" />
+                <span class="tokstate" id="tokstate" data-fb="tokstate"></span>
               </div>
-              <div class="root" id="root"></div>
+              <div class="root" id="root" data-fb="root"></div>
             </div>
             <div class="body">
-              <input id="path" class="path" type="text" placeholder="/full/path/to/file" autocomplete="off" spellcheck="false" />
+              <input id="path" data-fb="path" class="path" type="text" placeholder="/full/path/to/file" autocomplete="off" spellcheck="false" />
               <div class="hint">${hint}</div>
-              <div class="vstate" id="vstate"></div>
-              <div class="chips" id="chips"></div>
+              <div class="vstate" id="vstate" data-fb="vstate"></div>
+              <div class="chips" id="chips" data-fb="chips"></div>
             </div>
             <div class="foot">
-              <span class="err" id="err"></span>
-              <span class="busy" id="busy"></span>
+              <span class="err" id="err" data-fb="err"></span>
+              <span class="busy" id="busy" data-fb="busy"></span>
               <span class="spacer"></span>
-              <button class="act" id="cancel">Cancel</button>
+              <button class="act" id="cancel" data-fb="cancel">Cancel</button>
               ${addBtn}
-              <button class="act primary" id="ok" disabled>Attach</button>
+              <button class="act primary" id="ok" data-fb="attach" disabled>Attach</button>
             </div>
           </div>
         </div>`;
@@ -322,6 +448,20 @@
 
       this.backdrop.addEventListener("mousedown", (e) => {
         if (e.target === this.backdrop) this.api.onCancel();
+      });
+
+      // Clicking dead space inside the panel used to move focus to <body>, so
+      // the next keystrokes went to the PAGE instead of the path field and
+      // silently vanished — the modal just sat there looking empty. Anything
+      // that isn't itself a control now bounces focus back to the path input.
+      // (preventDefault on mousedown stops the blur before it happens, which is
+      // what makes this reliable rather than a race with the browser.)
+      this.panel = shadow.querySelector(".panel");
+      this.panel.addEventListener("mousedown", (e) => {
+        const t = e.target;
+        if (t instanceof HTMLInputElement || t instanceof HTMLButtonElement) return;
+        e.preventDefault();
+        this.focusPath();
       });
       this.cancelEl.addEventListener("click", () => this.api.onCancel());
       this.okEl.addEventListener("click", () => this.confirm());
@@ -353,7 +493,7 @@
         // pre-filled path, no browsing: the user types the full path.
         if (!this._primed) {
           this._primed = true;
-          setTimeout(() => this.pathEl.focus(), 0);
+          this.focusPath();
         }
       } else {
         this.rootEl.textContent = "running — token required";
@@ -402,6 +542,23 @@
       this.verifiedPath = val;
       this.setVerify("✓ file found · " + humanSize(resp.size || 0), "ok");
       this.updateOk();
+    }
+
+    // Focus the path field and put the caret at the end. Called on open and
+    // whenever a stray click would otherwise have dropped focus; safe to call
+    // when it is already focused.
+    focusPath() {
+      if (!this.pathEl) return;
+      setTimeout(() => {
+        if (!this.pathEl) return;
+        this.pathEl.focus();
+        const n = this.pathEl.value.length;
+        try {
+          this.pathEl.setSelectionRange(n, n);
+        } catch (_) {
+          // setSelectionRange throws on some input types; focus alone is fine.
+        }
+      }, 0);
     }
 
     setVerify(text, cls) {

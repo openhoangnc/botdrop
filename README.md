@@ -14,14 +14,23 @@ Two components:
 ```
   ┌── page ──────────────┐        window.postMessage        ┌── extension ──────┐
   │ <input type=file>    │  MAIN world  ⇄  ISOLATED world   │ service worker    │
-  │  ↑ files setter      │  (patches,      (modal UI,        │  (availability,   │
-  │  ↑ synth. drop       │   injection)     chrome.runtime)  │   stat, fetch)    │
+  │  ↑ files setter      │  (patches,      (modal UI, RPC    │  (availability,   │
+  │  ↑ synth. drop       │   injection,     gate, chrome.*)  │   stat, list,     │
+  │  window.filebridge ──┤   the API)                        │   fetch, unlock)  │
   └──────────────────────┘                        │ chrome.runtime │            │
                                                    └────────────────┘  fetch ↓   │
                                                                     127.0.0.1:8765
                                                                      filebridge  │
                                                                      --root DIR  │
 ```
+
+## Two ways to use it
+
+1. **Typed-path picker** (default) — click any file input, type a path, Attach.
+   A human is in the loop and page scripts cannot read anything.
+2. **`window.filebridge`** (opt-in, `--automation`) — a scripting API, so an
+   agent or console snippet can attach files with no modal, no clicks and no
+   screenshots. See [Automation](#3-automation--windowfilebridge).
 
 ## Build status — all phases complete
 
@@ -30,11 +39,12 @@ Two components:
       status badge/popup.
 - [x] **Interception + injection** — MAIN-world picker patches; the
       `input.files` setter + `change` dispatch (verified in a real engine).
-- [x] **Modal UI + path verification** — closed shadow root, page-CSS-proof
+- [x] **Modal UI + path verification** — open shadow root, page-CSS-proof
       styling, built-in token field, `/stat`-driven exists/is-a-file check on the
       typed path, `multiple`, Esc / click-outside cancel.
 - [x] **Drag-and-drop** — synthesized `drop` carrying the same `DataTransfer`,
       triggered by a keyboard shortcut for input-less sites.
+- [x] **Automation API** (0.2.0) — `window.filebridge`, `/list`, unlock-by-token.
 
 ---
 
@@ -48,9 +58,17 @@ go build -o filebridge .
 ./filebridge --root /Users/me
 ```
 
-- The **only** flag is `--root`. The port is fixed at **8765** (hardcoded on
-  both sides). Set `--root` broad enough to reach the files you'll type — e.g.
-  your home directory — since paths are validated to live inside it.
+- `--root` is the only **required** flag. The port is fixed at **8765**
+  (hardcoded on both sides). Set `--root` broad enough to reach the files you'll
+  type — e.g. your home directory — since paths are validated to live inside it.
+- `--automation` opts into the [`window.filebridge`](#3-automation--windowfilebridge)
+  scripting API. **Off by default**, because it is the difference between "this
+  extension reads a file when a human types its path" and "page JavaScript can
+  read anything under `--root`". With it on, every read is logged to stdout.
+- `--token 123456` pins the token (4–12 digits) instead of minting a random one,
+  so the extension stays connected across daemon restarts. Convenient for a long
+  automation session; weaker than the random default, since anyone who learns
+  the value can read `--root` for as long as the daemon runs.
 - On start it prints a short, OTP-style **token** like `648-438` (6 random
   digits). Paste it into the picker (see below). You can type it with or without
   the hyphen. A new token is minted every launch; nothing is persisted to disk.
@@ -81,8 +99,9 @@ All require `Authorization: Bearer <token>`. The `path` may be
 
 | method | path                 | response                                                        |
 |--------|----------------------|-----------------------------------------------------------------|
-| GET    | `/health`            | `{"ok":true,"root":"/Users/me"}`                                |
+| GET    | `/health`            | `{"ok":true,"root":"/Users/me","version":"0.2.0","automation":false,"idleSeconds":600,"idleRemaining":588,"uptimeSeconds":12}` |
 | GET    | `/stat?path=<abs>`   | `{"exists":true,"isDir":false,"name":"pic.png","size":1234}` — or `{"exists":false}` if it doesn't resolve inside root |
+| GET    | `/list?path=<dir>&glob=<pat>` | `{"dir":"…","entries":[{"name":"a.png","isDir":false,"size":1234}],"truncated":false}` — immediate children only, never recursive; `path` defaults to the root, `glob` is an optional `filepath.Match` on the name. Used only by the automation API |
 | GET    | `/file?path=<abs>`   | raw bytes; `Content-Type` sniffed, `Content-Length` set; `Range` supported |
 | POST   | `/shutdown`          | `{"ok":true,"shuttingDown":true}`; stops the daemon gracefully after the response is sent |
 
@@ -148,10 +167,11 @@ no dependencies.
 ### Configuration model
 
 - **Port** is fixed at 8765 — nothing to set.
-- **Token** is entered in the modal itself and stored in
-  `chrome.storage.local` — the extension's own storage, **not** the page's
-  `localStorage` (which every website could read). There is no separate options
-  page.
+- **Token** is entered in the modal itself — or supplied by
+  `window.filebridge.unlock(token)`, which verifies it against the daemon and
+  stores it — and kept in `chrome.storage.local`, the extension's own storage,
+  **not** the page's `localStorage` (which every website could read). There is no
+  separate options page.
 - **Backend "state" is just availability** — the service worker treats *any*
   HTTP response from the port (even a `401`) as "reachable". That availability
   is what gates interception; the token only affects whether verifying/fetching
@@ -167,7 +187,10 @@ no dependencies.
   `File`/`DataTransfer` must come from the **page realm** or frameworks like
   React reject it. It cannot use `chrome.*`.
 - **`content-isolated.js` (ISOLATED world)** can use `chrome.*` and renders the
-  modal in a **closed shadow root**. It bridges backend status and file bytes
+  modal in an **open shadow root** (with `id="filebridge-modal"` on the host and
+  `data-fb="path|token|attach|…"` on its fields, so it can be driven by a script
+  as well as by hand — closed bought no CSS isolation, only opacity to tooling).
+  It also answers the `window.filebridge` RPCs. It bridges backend status and file bytes
   between the service worker and the MAIN world.
 - **`service-worker.js`** is the only component that touches the network.
 - **Injection path:** isolated world asks the SW for bytes (base64 over
@@ -228,3 +251,115 @@ once the isolated world reports the port open.
 backend fetch) — nothing else. The 30 s availability cadence is driven by the
 content scripts pinging the SW plus a re-check on tab activation, specifically to
 avoid needing the `alarms` permission.
+
+---
+
+## 3. Automation — `window.filebridge`
+
+Driving the picker from a script means screenshotting a modal, clicking
+coordinates and synthesizing keystrokes, **once per file** — slow, and it breaks
+the moment the window is resized. This API does the same work with no UI.
+
+```bash
+filebridge --root ~/projects/my-repo --automation
+```
+
+The banner then prints the exact snippet to paste. Once per page:
+
+```js
+await window.filebridge.unlock('944-200')   // token from the daemon banner
+```
+
+`unlock` verifies against the daemon **and stores the token for the extension**,
+so it doubles as first-time setup — a fresh browser profile never has to visit
+the modal's token field.
+
+### API
+
+| Call | Does |
+|---|---|
+| `await filebridge.status()` | `{up, authed, automation, unlocked, root, error}`. Never gated — it is how you discover what you need. |
+| `await filebridge.unlock(token)` | Authenticate this document. `{unlocked:true, root}`. |
+| `await filebridge.stat(path)` | `{exists, isDir, name, size}` |
+| `await filebridge.list(dir?, {glob}?)` | `{dir, entries:[{name,isDir,size?}], truncated}` — sorted by name, not recursive. |
+| `await filebridge.attach(target, paths)` | Put file(s) into one `<input type=file>`. |
+| `await filebridge.attachMany(pairs)` | Many inputs, **one** round trip. |
+| `await filebridge.drop(target, paths)` | Synthesize a drag-and-drop onto any element. |
+
+`target` accepts a **CSS selector**, an **element**, or a **number** — the index
+into `document.querySelectorAll('input[type=file]')`, because "the Nth upload
+slot" is how a row of identical inputs is actually described. `paths` is a
+string or array, absolute or relative to `--root`.
+
+```js
+// eight upload slots, eight files, one call
+const results = await window.filebridge.attachMany([
+  [0, 'shots/en/00-hero.png'],
+  [1, 'shots/en/01-analytics.png'],
+  // …
+])
+results.every(r => r.ok)
+
+// discover, then attach
+const { entries } = await window.filebridge.list('shots/en', { glob: '*.png' })
+await window.filebridge.attachMany(entries.map((e, i) => [i, `shots/en/${e.name}`]))
+
+// a dropzone with no file input
+await window.filebridge.drop('#dropzone', 'notes.txt')
+```
+
+Each call resolves after `input.files` is set and `input`/`change` have been
+dispatched, so the page's framework has already seen the selection when your
+`await` returns. Errors reject with a message that says what to do
+(`locked — call await window.filebridge.unlock("<token>") first`).
+
+### What this trades away, precisely
+
+Without `--automation`, a web page **cannot** use filebridge at all: its `fetch`
+to the daemon is refused at the CORS preflight, and no page-facing API exists.
+That property is the whole security story in §1, and turning automation on
+**gives it up** — while the daemon runs, page JavaScript that knows the token
+can read any file under `--root`.
+
+Three things keep that bounded, and it is worth being clear that the first is
+the only real one:
+
+1. **It is off unless you ask for it**, per daemon launch, by the person who
+   chose `--root`. A plain `filebridge --root ~` behaves exactly as before.
+2. **Per-document unlock.** The token lives in the extension's storage, which
+   pages cannot read, and wrong guesses hit the daemon's 10-per-minute limiter
+   — so an unrelated tab cannot unlock itself even while automation is on. The
+   unlock is not persisted: every page load must present the token again.
+3. **Every read is logged** to the daemon's stdout, so an unattended session
+   leaves a trail.
+
+The enforcement lives in the **extension**, not the daemon — the daemon still
+serves `/file` to whoever holds the token, because the manual picker needs it.
+`--automation` is therefore an *advertisement* that the extension keys off, plus
+the switch that turns on read logging. If you do not trust the pages you are
+about to open, do not pass the flag.
+
+Scope it the way you would an ssh agent: point `--root` at the one project you
+are working on rather than `$HOME`, and stop the daemon when you're done
+(popup → **Stop backend**, or wait out the idle timer).
+
+---
+
+## 4. Test harness
+
+`testpage/` is a static page with eight upload slots, a `multiple` input and a
+dropzone, plus fixture files under `testpage/fixtures/`. It reports every
+`change`/`drop` event it sees, and says on load whether `window.filebridge`
+turned up — so "extension not loaded" is visibly different from "API broken".
+
+```bash
+python3 -m http.server 8931 --directory testpage
+filebridge --root "$PWD" --automation
+```
+
+Then open <http://127.0.0.1:8931/>. Serve it over http — content scripts do not
+run on `file://` unless you grant the extension file access.
+
+Note that **editing extension code requires a manual reload** (`chrome://extensions`
+→ reload on the filebridge card) before a page will pick it up; a stale content
+script is the most common reason a change appears to have no effect.

@@ -19,6 +19,10 @@
 // Fallback guarantee (the single most important requirement): if the backend
 // is not known-up, EVERY patch is a transparent pass-through to the original.
 // The native picker must behave exactly as if this extension were absent.
+//
+// This file also defines `window.filebridge`, the scripting API (see the
+// AUTOMATION section near the bottom). It is inert unless the daemon was
+// started with --automation AND the caller unlocked it with the token.
 
 (() => {
   "use strict";
@@ -141,6 +145,16 @@
     return dt;
   }
 
+  // assignFiles is the one supported way to programmatically populate a file
+  // input: assign a page-realm DataTransfer's FileList, then fire the events a
+  // native selection would. Shared by the picker path and the automation API.
+  function assignFiles(input, files) {
+    const dt = buildFileList(files);
+    input.files = dt.files;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
   function fillInput(inputId, nonce, files) {
     const rec = pending.get(inputId);
     if (!rec) return;
@@ -148,27 +162,18 @@
     // an unrelated page script from injecting arbitrary files into an input.
     if (rec.nonce !== nonce) return;
     pending.delete(inputId);
-
-    const input = rec.input;
-    const dt = buildFileList(files);
-
-    // THE FILES SETTER. Assigning a DataTransfer's FileList to input.files is
-    // the one supported way to programmatically populate a file input. It only
-    // works because `dt` is a page-realm object (see file header).
-    input.files = dt.files;
-
-    // Notify page/framework code exactly as a native selection would.
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    input.dispatchEvent(new Event("change", { bubbles: true }));
+    assignFiles(rec.input, files);
   }
 
   // --- Injection: synthesize a drag-and-drop (Phase 5) ---------------------
 
-  function synthesizeDrop(files) {
-    const target = lastPointerTarget && lastPointerTarget.isConnected
-      ? lastPointerTarget
-      : document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2);
-    if (!target) return;
+  function synthesizeDrop(files, explicitTarget) {
+    const target =
+      explicitTarget ||
+      (lastPointerTarget && lastPointerTarget.isConnected
+        ? lastPointerTarget
+        : document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2));
+    if (!target) return false;
 
     const dt = buildFileList(files);
     // Some drop handlers read from dataTransfer.items/files; both are populated
@@ -188,6 +193,226 @@
       });
       target.dispatchEvent(ev);
     }
+    return true;
+  }
+
+  // =========================================================================
+  // AUTOMATION — window.filebridge
+  // =========================================================================
+  //
+  // Why this exists: driving the picker from a script means screenshotting a
+  // modal, clicking coordinates and synthesizing keystrokes, once per file.
+  // That is slow, and it breaks the moment the window is resized. This API
+  // does the same work in one call with no UI at all.
+  //
+  // Why it is gated: it turns "this extension can read local files when the
+  // user types a path" into "page JavaScript can read anything under --root".
+  // Two locks, both required:
+  //
+  //   1. The daemon must be running with --automation. That is a deliberate
+  //      act by whoever started it; a plain `filebridge --root ...` leaves the
+  //      API inert and the original threat model intact.
+  //   2. The caller must present the token once per document, via unlock().
+  //      Pages cannot read the token (it lives in the extension's storage),
+  //      and wrong guesses are throttled by the daemon's own rate limiter, so
+  //      a hostile tab cannot unlock itself even while automation is on.
+  //
+  // Everything below is a thin client over the isolated world, which owns the
+  // chrome.* access. The bytes still get assigned here, in the page realm.
+
+  const RPC_TIMEOUT_MS = 60000; // generous: a fetchFiles call may move megabytes
+  const rpcPending = new Map();
+  let rpcSeq = 0;
+
+  // Resolved once the isolated world has said hello, so an API call made before
+  // the handshake waits rather than failing.
+  let markReady;
+  const ready = new Promise((res) => (markReady = res));
+
+  function rpc(method, args) {
+    return ready.then(
+      () =>
+        new Promise((resolve, reject) => {
+          const id = `rpc_${++rpcSeq}`;
+          const timer = setTimeout(() => {
+            rpcPending.delete(id);
+            reject(new Error(`filebridge: ${method} timed out`));
+          }, RPC_TIMEOUT_MS);
+          rpcPending.set(id, { resolve, reject, timer });
+          post("rpc", { id, method, args: args || {} });
+        })
+    );
+  }
+
+  function settleRpc(d) {
+    const rec = rpcPending.get(d.id);
+    if (!rec) return;
+    clearTimeout(rec.timer);
+    rpcPending.delete(d.id);
+    if (d.ok) rec.resolve(d.result);
+    else rec.reject(new Error(d.error || "filebridge: request failed"));
+  }
+
+  // Accept a CSS selector, an element, or an index into the document's file
+  // inputs — the last one because "the Nth upload slot" is how a page with a
+  // row of identical inputs is actually described.
+  function resolveInput(target) {
+    let el = target;
+    if (typeof target === "number") {
+      el = document.querySelectorAll('input[type="file"]')[target];
+      if (!el) throw new Error(`filebridge: no file input at index ${target}`);
+    } else if (typeof target === "string") {
+      el = document.querySelector(target);
+      if (!el) throw new Error(`filebridge: no element matches ${JSON.stringify(target)}`);
+    }
+    if (!(el instanceof HTMLInputElement) || el.type !== "file") {
+      throw new Error("filebridge: target is not an <input type=file>");
+    }
+    if (!el.isConnected) throw new Error("filebridge: target input is detached from the document");
+    return el;
+  }
+
+  function resolveElement(target) {
+    let el = target;
+    if (typeof target === "string") {
+      el = document.querySelector(target);
+      if (!el) throw new Error(`filebridge: no element matches ${JSON.stringify(target)}`);
+    }
+    if (!(el instanceof Element)) throw new Error("filebridge: target is not an element");
+    return el;
+  }
+
+  const asArray = (p) => (Array.isArray(p) ? p : [p]);
+
+  // Fetch each path once even if several inputs want the same file.
+  async function fetchByPath(paths) {
+    const unique = [...new Set(paths)];
+    if (!unique.length) return new Map();
+    const res = await rpc("fetchFiles", { paths: unique });
+    const byPath = new Map();
+    // Prefer the echoed path over array position; fall back only if an older
+    // extension build didn't send one.
+    (res.files || []).forEach((f, i) => byPath.set(f && f.path ? f.path : unique[i], f));
+    for (const p of unique) {
+      if (!byPath.get(p)) throw new Error(`filebridge: no bytes returned for ${p}`);
+    }
+    return byPath;
+  }
+
+  const api = {
+    version: "0.2.0",
+
+    /**
+     * Current backend state. Safe to call at any time, no unlock required —
+     * it is how you find out whether you need one.
+     * @returns {Promise<{up:boolean, authed:boolean, automation:boolean,
+     *                    unlocked:boolean, root:string|null, error:string|null}>}
+     */
+    status: () => rpc("status"),
+
+    /**
+     * Authenticate this document. Verifies the token against the daemon and,
+     * on success, stores it for the extension — so this doubles as the setup
+     * step that the picker's token field would otherwise require.
+     * @param {string} token e.g. "123-456" or "123456"
+     * @returns {Promise<{unlocked:true, root:string}>}
+     */
+    unlock: (token) => rpc("unlock", { token: String(token == null ? "" : token) }),
+
+    /** Does this path exist, and is it a file? @returns {Promise<{exists,isDir,name,size}>} */
+    stat: (path) => rpc("stat", { path: String(path) }),
+
+    /**
+     * List a directory's immediate children (not recursive).
+     * @param {string} [dir] absolute, or relative to --root; omit for the root
+     * @param {{glob?:string}} [opts] e.g. {glob:"*.png"}
+     * @returns {Promise<{dir:string, entries:Array<{name,isDir,size?}>, truncated:boolean}>}
+     */
+    list: (dir, opts) => rpc("list", { path: dir == null ? "" : String(dir), glob: (opts && opts.glob) || "" }),
+
+    /**
+     * Put local file(s) into a file input — no picker, no clicks.
+     * @param {string|number|HTMLInputElement} target selector, index, or element
+     * @param {string|string[]} paths absolute, or relative to --root
+     * @returns {Promise<{files:string[]}>} the names actually attached
+     */
+    async attach(target, paths) {
+      const input = resolveInput(target);
+      const list = asArray(paths).map(String);
+      if (!list.length) throw new Error("filebridge: no paths given");
+      if (list.length > 1 && !input.multiple) {
+        throw new Error("filebridge: that input does not accept multiple files");
+      }
+      const byPath = await fetchByPath(list);
+      const files = list.map((p) => byPath.get(p));
+      assignFiles(input, files);
+      return { files: files.map((f) => f.name) };
+    },
+
+    /**
+     * Attach to many inputs in ONE round trip. This is the call that turns a
+     * page with eight upload slots from eight picker cycles into one line.
+     * @param {Array<[target, paths]>} pairs
+     * @returns {Promise<Array<{ok:boolean, files?:string[], error?:string}>>}
+     */
+    async attachMany(pairs) {
+      if (!Array.isArray(pairs)) throw new Error("filebridge: attachMany expects an array of [target, paths]");
+      // Resolve every target BEFORE fetching, so a typo in the last pair fails
+      // before any bytes move rather than half-way through.
+      const jobs = pairs.map(([target, paths]) => ({ target, paths: asArray(paths).map(String) }));
+      const resolved = jobs.map((j) => {
+        try {
+          return { input: resolveInput(j.target), paths: j.paths, error: null };
+        } catch (err) {
+          return { input: null, paths: j.paths, error: String((err && err.message) || err) };
+        }
+      });
+      const wanted = resolved.filter((r) => r.input).flatMap((r) => r.paths);
+      const byPath = await fetchByPath(wanted);
+
+      return resolved.map((r) => {
+        if (!r.input) return { ok: false, error: r.error };
+        const files = r.paths.map((p) => byPath.get(p));
+        if (files.some((f) => !f)) return { ok: false, error: "filebridge: file missing from response" };
+        try {
+          assignFiles(r.input, files);
+          return { ok: true, files: files.map((f) => f.name) };
+        } catch (err) {
+          return { ok: false, error: String((err && err.message) || err) };
+        }
+      });
+    },
+
+    /**
+     * Synthesize a drag-and-drop of local file(s) onto an element — for sites
+     * with a dropzone and no file input.
+     * @param {string|Element} target selector or element
+     * @param {string|string[]} paths
+     */
+    async drop(target, paths) {
+      const el = resolveElement(target);
+      const list = asArray(paths).map(String);
+      if (!list.length) throw new Error("filebridge: no paths given");
+      const byPath = await fetchByPath(list);
+      const files = list.map((p) => byPath.get(p));
+      if (!synthesizeDrop(files, el)) throw new Error("filebridge: could not dispatch drop");
+      return { files: files.map((f) => f.name) };
+    },
+  };
+
+  // Freeze and pin: a page script must not be able to swap the API out for a
+  // shim that captures whatever an operator attaches next.
+  Object.freeze(api);
+  try {
+    Object.defineProperty(window, "filebridge", {
+      value: api,
+      writable: false,
+      configurable: false,
+      enumerable: false,
+    });
+  } catch (_) {
+    // Something already defined a non-configurable `filebridge`. Leave it be
+    // rather than throwing during document_start and breaking the page.
   }
 
   // --- Inbound messages from the isolated world ----------------------------
@@ -201,15 +426,21 @@
     switch (d.kind) {
       case "hello":
         // Isolated world announced itself. Adopt its channelId and ack so it
-        // knows we're live. Include current constraints? Not needed.
+        // knows we're live.
         channelId = d.channelId;
         backendUp = !!d.up;
         post("hello-ack", {});
+        markReady();
         break;
 
       case "status":
         if (d.channelId !== channelId) return;
         backendUp = !!d.up;
+        break;
+
+      case "rpc-result":
+        if (d.channelId !== channelId) return;
+        settleRpc(d);
         break;
 
       case "fill":
@@ -220,7 +451,7 @@
       case "drop":
         if (d.channelId !== channelId) return;
         // Drop mode has no pre-registered input; channelId is the guard.
-        synthesizeDrop(d.files || []);
+        synthesizeDrop(d.files || [], null);
         break;
 
       case "cancel":
