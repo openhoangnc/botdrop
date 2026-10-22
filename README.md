@@ -1,5 +1,20 @@
 # filebridge
 
+> **Retired 2026-10-22.** Claude in Chrome's `file_upload` tool covers every job this did, so no
+> project or runbook uses filebridge any more. Checked on `testpage/` in real Chrome:
+>
+> | filebridge | Claude in Chrome |
+> |---|---|
+> | `attach(target, paths)` | `find` the input, then `file_upload {ref, paths}`. Fires `change`, and works on `multiple` and `display:none` inputs |
+> | `attachMany(pairs)` | one `file_upload` item per input inside a single `browser_batch` |
+> | `read` / `readJSON` past a strict CSP | `file_upload` into a throwaway `<input type=file>`, then `await input.files[0].text()` (a 60 KB UTF-8 JSON came back intact) |
+> | modal for a picker opened by `.click()` | patch `HTMLInputElement.prototype.click`/`showPicker` to park the input in the DOM, click, then `file_upload` |
+> | `drop(target, paths)` | no equivalent (`upload_image` drops screenshots only). No runbook used it |
+>
+> Two differences to keep in mind. `file_upload` **fills a `disabled` input without complaint**
+> (filebridge ≥ 0.2.0 refused), so check `disabled` first. And paths must sit inside a folder the
+> session may read, at most 10 MB per call.
+
 Attach local files to web pages by typing a path, instead of using the OS file
 dialog. macOS + Chrome (MV3).
 
