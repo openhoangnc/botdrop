@@ -1,5 +1,10 @@
 # botdrop
 
+[![npm](https://img.shields.io/npm/v/botdrop)](https://www.npmjs.com/package/botdrop)
+[![license](https://img.shields.io/npm/l/botdrop)](LICENSE)
+
+![botdrop: local files into web pages, for AI agents and scripts](.github/social-preview.png)
+
 Let AI browser agents and scripts attach local files to web pages, at any
 size, without the OS file dialog.
 
