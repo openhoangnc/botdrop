@@ -1,0 +1,79 @@
+# filebridge
+
+A Node server serves one folder on 127.0.0.1. A Chrome MV3 extension replaces
+file dialogs with a path picker and exposes `window.filebridge` to pages. It
+exists because Claude in Chrome's `file_upload` caps files at 50 MB; large
+files are a first-class case here.
+
+## Layout
+
+- `backend/`: Node ESM, stdlib only, no build step.
+  - `cli.js`: entry point (`serve`, `list`, `stop`, `version`, `help`)
+  - `server.js`: `Daemon`, routes, auth, idle tracking
+  - `ports.js`: port range, discovery, `stopDaemon`
+  - `paths.js`: root containment
+  - `lifecycle.js`: exit on idle, parent death and signals
+  - `tokens.js`, `format.js`, `mime.js`
+  - `test/`: tests
+- `extension/`: plain JS, no bundler.
+  - `background.js`: discovery, keyring, file streaming over the runtime Port "read"
+  - `content/page.js`: MAIN world, document_start; interception and `window.filebridge`
+  - `content/bridge.js`: ISOLATED world; talks to the service worker
+  - `content/picker.js`: the picker UI, a `<dialog>` in a closed shadow root
+  - `popup/`: the toolbar popup
+- `scripts/`: `e2e.mjs` (headless Chrome over CDP), `icons.mjs`, `lib/chrome.mjs`.
+- `testpage/`: manual and e2e harness page with fixtures.
+
+## Commands
+
+```bash
+npm test          # backend unit tests, includes sync.test.js
+npm run e2e       # real Chrome + extension + 3 servers; `-- --headed`, `-- --out DIR`
+npm run icons     # rebuild extension/icons/*.png from icon.svg
+```
+
+Run both `npm test` and `npm run e2e` after any change to the backend or extension.
+The e2e saves picker and popup screenshots (light and dark); look at them after UI changes.
+
+## Invariants
+
+- No npm dependencies, backend or extension.
+- The port range (8765, 20 ports) is defined in both `backend/ports.js` and
+  `extension/background.js`. `sync.test.js` checks they match.
+- A version bump touches 4 places: `package.json`, `backend/server.js` VERSION,
+  `extension/manifest.json`, `extension/content/page.js` VERSION. `sync.test.js` checks them.
+- Every server must end itself: idle timeout (default 10m), Stop from the popup,
+  `filebridge stop`, signals, optional `--exit-with-parent`. A new server never
+  kills another one.
+- `/hello` and `/auth` do not count as activity; an in-flight download blocks idle.
+- File bytes travel as a stream: HTTP stream to the service worker, then 4 MB
+  base64 chunks with acks to the page. Never buffer a whole file in one message.
+
+## Security rules
+
+- Bind 127.0.0.1 only. Keep the Host check (DNS rebinding) and the
+  chrome-extension-only Origin check.
+- Path containment is lexical first, then realpath. An outside path must get
+  the same error whether or not it exists.
+- Tokens are typed only in the popup, never in page DOM. Store them in
+  `chrome.storage.session`.
+- A page may unlock only an `--automation` server; refuse before storing the token.
+- Popup-only service worker handlers check the sender URL (`fromPopup`), not
+  `sender.tab`. Tab handlers must reject the popup.
+- `page.js` captures native functions at document_start and talks to `bridge.js`
+  over a private MessageChannel. Don't route anything through `window.postMessage`.
+- Interception only happens with user activation, and never on disabled or
+  `webkitdirectory` inputs.
+
+## Working on the extension
+
+After editing extension files, reload the extension at `chrome://extensions`
+and reload the page; a stale content script is the usual cause of a change
+that seems to do nothing. Branded Chrome ignores `--load-extension`, so the e2e
+loads the extension through CDP `Extensions.loadUnpacked`.
+
+## UI
+
+Ink `#1f2833` and signage yellow `#f5c400` / `#ffe27a`. Avoid orange, which
+would be confused with Claude's extension. Display text uses DIN Alternate,
+body text uses system-ui, and only paths use monospace. Every view has a dark mode.

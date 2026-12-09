@@ -1,33 +1,41 @@
 {
   "manifest_version": 3,
   "name": "filebridge",
-  "version": "0.2.0",
-  "description": "Attach local files to web pages by typing a path — or scripted via window.filebridge — backed by a loopback filebridge daemon.",
-
+  "version": "0.3.0",
+  "description": "Attach local files to web pages by typing a path, or from a script. Files come from filebridge servers on 127.0.0.1, one per folder.",
+  "minimum_chrome_version": "116",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
   "permissions": ["storage"],
   "host_permissions": ["http://127.0.0.1:*/*"],
-
   "background": {
-    "service_worker": "service-worker.js"
+    "service_worker": "background.js"
   },
-
   "action": {
     "default_title": "filebridge",
-    "default_popup": "popup.html"
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/idle-16.png",
+      "32": "icons/idle-32.png",
+      "48": "icons/idle-48.png",
+      "128": "icons/idle-128.png"
+    }
   },
-
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["content-main.js"],
+      "js": ["content/page.js"],
       "run_at": "document_start",
       "world": "MAIN"
     },
     {
       "matches": ["<all_urls>"],
-      "js": ["content-isolated.js"],
-      "run_at": "document_start",
-      "world": "ISOLATED"
+      "js": ["content/picker.js", "content/bridge.js"],
+      "run_at": "document_start"
     }
   ]
 }

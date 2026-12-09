@@ -1,0 +1,19 @@
+{
+  "name": "filebridge",
+  "version": "0.3.0",
+  "description": "Attach local files to web pages by typing a path, or from a script: a Chrome extension plus loopback daemons, one per served folder.",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "filebridge": "backend/cli.js"
+  },
+  "scripts": {
+    "start": "node backend/cli.js",
+    "test": "node --test \"backend/test/*.test.js\"",
+    "e2e": "node scripts/e2e.mjs",
+    "icons": "node scripts/icons.mjs"
+  },
+  "engines": {
+    "node": ">=20.11"
+  }
+}
