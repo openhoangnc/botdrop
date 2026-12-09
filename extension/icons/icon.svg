@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <!-- filebridge: a page whose lower edge is a bridge arch, on a bridge-sign yellow tile. -->
+  <!-- botdrop: a page whose lower edge is a bridge arch, on a bridge-sign yellow tile. -->
   <rect x="6" y="6" width="116" height="116" rx="28" fill="#F5C400"/>
   <rect x="6.75" y="6.75" width="114.5" height="114.5" rx="27.25" fill="none" stroke="#000" stroke-opacity=".12" stroke-width="1.5"/>
   <path fill="#1F2833" d="M36 28h38l20 20v52a4 4 0 0 1-4 4H76V90a12 12 0 0 0-24 0v14H38a4 4 0 0 1-4-4V30a2 2 0 0 1 2-2Z"/>

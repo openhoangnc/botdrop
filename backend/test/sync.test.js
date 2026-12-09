@@ -17,6 +17,12 @@ test("extension scans the same port range the backend binds", () => {
   assert.equal(Number(constant(bg, "PORT_COUNT")), PORT_COUNT);
 });
 
+test("extension host permissions cover exactly the port range", () => {
+  const { host_permissions } = JSON.parse(read("extension/manifest.json"));
+  const want = Array.from({ length: PORT_COUNT }, (_, i) => `http://127.0.0.1:${PORT_FIRST + i}/*`);
+  assert.deepEqual(host_permissions, want);
+});
+
 test("version matches in package.json, server, manifest and page API", () => {
   assert.equal(JSON.parse(read("package.json")).version, VERSION);
   assert.equal(JSON.parse(read("extension/manifest.json")).version, VERSION);

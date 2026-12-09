@@ -1,7 +1,7 @@
-# filebridge
+# botdrop
 
 A Node server serves one folder on 127.0.0.1. A Chrome MV3 extension replaces
-file dialogs with a path picker and exposes `window.filebridge` to pages. It
+file dialogs with a path picker and exposes `window.botdrop` to pages. It
 exists because Claude in Chrome's `file_upload` caps files at 50 MB; large
 files are a first-class case here.
 
@@ -17,14 +17,14 @@ files are a first-class case here.
   - `test/`: tests
 - `extension/`: plain JS, no bundler.
   - `background.js`: discovery, keyring, file streaming over the runtime Port "read"
-  - `content/page.js`: MAIN world, document_start; interception and `window.filebridge`
+  - `content/page.js`: MAIN world, document_start; interception and `window.botdrop`
   - `content/bridge.js`: ISOLATED world; talks to the service worker
   - `content/picker.js`: the picker UI, a `<dialog>` in a closed shadow root
   - `popup/`: the toolbar popup
 - `scripts/`: `e2e.mjs` (headless Chrome over CDP), `icons.mjs`, `lib/chrome.mjs`.
 - `testpage/`: manual and e2e harness page with fixtures.
-- `skills/filebridge/SKILL.md`: usage guide for agents. Update it when the CLI flags,
-  the `window.filebridge` API or its error messages change.
+- `skills/botdrop/SKILL.md`: usage guide for agents. Update it when the CLI flags,
+  the `window.botdrop` API or its error messages change.
 
 ## Commands
 
@@ -32,6 +32,7 @@ files are a first-class case here.
 npm test          # backend unit tests, includes sync.test.js
 npm run e2e       # real Chrome + extension + 3 servers; `-- --headed`, `-- --out DIR`
 npm run icons     # rebuild extension/icons/*.png from icon.svg
+npm run pack:extension   # dist/botdrop-extension-<version>.zip for the Web Store
 ```
 
 Run both `npm test` and `npm run e2e` after any change to the backend or extension.
@@ -45,11 +46,24 @@ The e2e saves picker and popup screenshots (light and dark); look at them after 
 - A version bump touches 4 places: `package.json`, `backend/server.js` VERSION,
   `extension/manifest.json`, `extension/content/page.js` VERSION. `sync.test.js` checks them.
 - Every server must end itself: idle timeout (default 10m), Stop from the popup,
-  `filebridge stop`, signals, optional `--exit-with-parent`. A new server never
+  `botdrop stop`, signals, optional `--exit-with-parent`. A new server never
   kills another one.
 - `/hello` and `/auth` do not count as activity; an in-flight download blocks idle.
 - File bytes travel as a stream: HTTP stream to the service worker, then 4 MB
   base64 chunks with acks to the page. Never buffer a whole file in one message.
+
+## Releasing
+
+Published as `botdrop` on npm (`npx botdrop`, `npm i -g botdrop`) and on the
+Chrome Web Store. The npm package ships only `backend/*.js` and `skills/`
+(see `files` in package.json; check with `npm pack --dry-run`).
+
+1. Bump the version in all 4 places, then run `npm test` and `npm run e2e`.
+2. `npm publish`.
+3. `npm run pack:extension`, then upload the zip in the Web Store dashboard.
+   Listing text and permission justifications are in `store/listing.md`.
+4. When permissions or data handling change, update `PRIVACY.md` and
+   `store/listing.md` first: the store review checks them against the manifest.
 
 ## Security rules
 

@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>filebridge test harness</title>
+    <title>botdrop test harness</title>
     <style>
       :root { color-scheme: light dark; }
       body {
@@ -31,7 +31,7 @@
     </style>
   </head>
   <body>
-    <h1>filebridge test harness</h1>
+    <h1>botdrop test harness</h1>
     <p class="sub">
       Manual + scripted checks for the extension. Serve over http (not
       <code>file://</code>) so content scripts run:
@@ -51,7 +51,7 @@
 
     <fieldset>
       <legend>Dropzone (no file input)</legend>
-      <div id="zone">Drop files here — or <code>window.filebridge.drop('#zone', paths)</code></div>
+      <div id="zone">Drop files here — or <code>window.botdrop.drop('#zone', paths)</code></div>
       <span class="got" id="got-zone"></span>
     </fieldset>
 
@@ -109,7 +109,7 @@
       // Report whether the API showed up, so a failed extension load is obvious
       // rather than looking like an API bug.
       window.addEventListener("load", () => {
-        say(window.filebridge ? "window.filebridge present (v" + window.filebridge.version + ")" : "window.filebridge ABSENT — extension not loaded on this page");
+        say(window.botdrop ? "window.botdrop present (v" + window.botdrop.version + ")" : "window.botdrop ABSENT — extension not loaded on this page");
       });
 
       // Convenience for manual poking in devtools.

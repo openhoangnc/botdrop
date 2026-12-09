@@ -20,7 +20,7 @@ const CHROME_PATHS = [
 export async function launchChrome({ headless = true, args = [] } = {}) {
   const executable = CHROME_PATHS.find((p) => fs.existsSync(p));
   if (!executable) throw new Error("Chrome not found; set CHROME_PATH");
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "fb-chrome-"));
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "bd-chrome-"));
   const proc = spawn(
     executable,
     [

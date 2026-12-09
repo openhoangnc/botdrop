@@ -2,13 +2,13 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>filebridge</title>
+    <title>botdrop</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
     <header>
       <img src="../icons/icon-32.png" width="18" height="18" alt="" />
-      <h1>filebridge</h1>
+      <h1>botdrop</h1>
       <span class="version" id="version"></span>
     </header>
 
@@ -17,7 +17,7 @@
     <section id="empty" class="empty" hidden>
       <p>No folder is being served. Start one in a terminal:</p>
       <div class="command">
-        <code id="command">filebridge --root ~/project</code>
+        <code id="command">botdrop --root ~/project</code>
         <button type="button" id="copy">Copy</button>
       </div>
     </section>
@@ -32,7 +32,7 @@
     <footer>
       <label class="toggle">
         <input id="intercept" type="checkbox" />
-        <span>Replace file dialogs with the filebridge picker</span>
+        <span>Replace file dialogs with the botdrop picker</span>
       </label>
       <p class="hint">Drop files onto a page with <kbd id="shortcut">Ctrl+Shift+F</kbd></p>
     </footer>

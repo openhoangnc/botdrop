@@ -1,5 +1,5 @@
 // End-to-end test: real Chrome (headless), the unpacked extension, three real
-// filebridge servers and the test page. Saves screenshots of the picker and
+// botdrop servers and the test page. Saves screenshots of the picker and
 // the popup in light and dark mode.
 //
 //   npm run e2e [-- --headed] [-- --out DIR]
@@ -17,7 +17,7 @@ import { launchChrome } from "./lib/chrome.mjs";
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const args = process.argv.slice(2);
 const headed = args.includes("--headed");
-const out = args.includes("--out") ? path.resolve(args[args.indexOf("--out") + 1]) : path.join(os.tmpdir(), "filebridge-e2e");
+const out = args.includes("--out") ? path.resolve(args[args.indexOf("--out") + 1]) : path.join(os.tmpdir(), "botdrop-e2e");
 const BIG_MB = 120; // past the old ~64 MB message ceiling and Claude's 50 MB upload limit
 fs.mkdirSync(out, { recursive: true });
 
@@ -73,16 +73,16 @@ function serveStatic(dir, port) {
 // ---------------------------------------------------------------------------
 
 const fixtures = path.join(repo, "testpage/fixtures");
-const bigRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fb-big-")));
+const bigRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bd-big-")));
 cleanups.push(() => fs.rmSync(bigRoot, { recursive: true, force: true }));
 const bigBytes = randomBytes(BIG_MB * 1024 * 1024);
 fs.writeFileSync(path.join(bigRoot, "big.bin"), bigBytes);
 const bigSha = createHash("sha256").update(bigBytes).digest("hex");
-const lockedRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fb-locked-")));
+const lockedRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bd-locked-")));
 cleanups.push(() => fs.rmSync(lockedRoot, { recursive: true, force: true }));
 fs.writeFileSync(path.join(lockedRoot, "report.pdf"), "%PDF-1.4 test");
 
-console.log("filebridge e2e");
+console.log("botdrop e2e");
 const A = await startServer(["--root", fixtures, "--automation", "--token", "111111"]);
 const B = await startServer(["--root", bigRoot, "--automation", "--token", "222222"]);
 const C = await startServer(["--root", lockedRoot, "--token", "333333"]);
@@ -96,35 +96,35 @@ const PAGE = "http://127.0.0.1:8931/";
 
 try {
   const page = await browser.newPage(PAGE);
-  await until(() => page.eval("window.filebridge?.version"), 8000, "window.filebridge");
+  await until(() => page.eval("window.botdrop?.version"), 8000, "window.botdrop");
 
   await step("status before unlock reveals nothing", async () => {
-    assert.deepEqual(await page.eval("filebridge.status()"), { unlocked: false, root: null, port: null });
+    assert.deepEqual(await page.eval("botdrop.status()"), { unlocked: false, root: null, port: null });
   });
 
   await step("calls before unlock are refused", async () => {
-    const err = await page.eval("filebridge.read('notes.txt').then(() => 'no error', e => e.message)");
+    const err = await page.eval("botdrop.read('notes.txt').then(() => 'no error', e => e.message)");
     assert.match(err, /locked/);
   });
 
   await step("a wrong token unlocks nothing", async () => {
-    const err = await page.eval("filebridge.unlock('999-999').then(() => 'no error', e => e.message)");
-    assert.match(err, /no running filebridge server accepted that token/);
+    const err = await page.eval("botdrop.unlock('999-999').then(() => 'no error', e => e.message)");
+    assert.match(err, /no running botdrop server accepted that token/);
   });
 
   await step("a token for a server without --automation is refused", async () => {
-    const err = await page.eval("filebridge.unlock('333-333').then(() => 'no error', e => e.message)");
+    const err = await page.eval("botdrop.unlock('333-333').then(() => 'no error', e => e.message)");
     assert.match(err, /without --automation/);
   });
 
   await step("unlock picks the server that owns the token", async () => {
-    const r = await page.eval("filebridge.unlock('111-111')");
+    const r = await page.eval("botdrop.unlock('111-111')");
     assert.deepEqual(r, { unlocked: true, root: fixtures, port: A.port });
   });
 
   await step("attachMany fills eight inputs in one call", async () => {
     const pairs = Array.from({ length: 8 }, (_, i) => `[${i}, 'shot-${i}.png']`).join(",");
-    const results = await page.eval(`filebridge.attachMany([${pairs}])`);
+    const results = await page.eval(`botdrop.attachMany([${pairs}])`);
     assert.ok(results.every((r) => r.ok), JSON.stringify(results));
     const report = await page.eval("report()");
     for (let i = 0; i < 8; i++) assert.match(report[i].files[0], new RegExp(`^shot-${i}\\.png:\\d+$`));
@@ -133,32 +133,32 @@ try {
   });
 
   await step("read, readJSON-style text, list and stat", async () => {
-    assert.equal(await page.eval("filebridge.read('notes.txt')"), fs.readFileSync(path.join(fixtures, "notes.txt"), "utf8"));
-    const { entries } = await page.eval("filebridge.list('', { glob: 'shot-*' })");
+    assert.equal(await page.eval("botdrop.read('notes.txt')"), fs.readFileSync(path.join(fixtures, "notes.txt"), "utf8"));
+    const { entries } = await page.eval("botdrop.list('', { glob: 'shot-*' })");
     assert.equal(entries.length, 8);
-    const st = await page.eval("filebridge.stat('nested/deep.txt')");
+    const st = await page.eval("botdrop.stat('nested/deep.txt')");
     assert.equal(st.exists, true);
     assert.equal(st.path, path.join(fixtures, "nested/deep.txt"));
   });
 
   await step("drop delivers files to a dropzone", async () => {
-    await page.eval("filebridge.drop('#zone', ['notes.txt', 'nested/deep.txt'])");
+    await page.eval("botdrop.drop('#zone', ['notes.txt', 'nested/deep.txt'])");
     assert.match(await page.eval("document.getElementById('got-zone').textContent"), /notes\.txt.*deep\.txt/);
   });
 
   await step("a page cannot read outside the server it unlocked", async () => {
-    const err = await page.eval(`filebridge.read(${JSON.stringify(path.join(bigRoot, "big.bin"))}).then(() => 'no error', e => e.message)`);
+    const err = await page.eval(`botdrop.read(${JSON.stringify(path.join(bigRoot, "big.bin"))}).then(() => 'no error', e => e.message)`);
     assert.match(err, /outside the served folder/);
   });
 
   const page2 = await browser.newPage(PAGE);
-  await until(() => page2.eval("window.filebridge?.version"), 8000, "window.filebridge on tab 2");
+  await until(() => page2.eval("window.botdrop?.version"), 8000, "window.botdrop on tab 2");
 
   await step(`a second tab unlocks another server and attaches a ${BIG_MB} MB file intact`, async () => {
-    await page2.eval("filebridge.unlock('222222')");
+    await page2.eval("botdrop.unlock('222222')");
     const t0 = Date.now();
     const r = await page2.eval(`(async () => {
-      await filebridge.attach('#multi', 'big.bin');
+      await botdrop.attach('#multi', 'big.bin');
       const f = document.getElementById('multi').files[0];
       const sha = await crypto.subtle.digest('SHA-256', await f.arrayBuffer());
       return { size: f.size, name: f.name, sha: [...new Uint8Array(sha)].map(b => b.toString(16).padStart(2, '0')).join('') };
@@ -170,8 +170,8 @@ try {
   });
 
   await step("each tab keeps its own server", async () => {
-    assert.equal((await page.eval("filebridge.status()")).port, A.port);
-    assert.equal((await page2.eval("filebridge.status()")).port, B.port);
+    assert.equal((await page.eval("botdrop.status()")).port, A.port);
+    assert.equal((await page2.eval("botdrop.status()")).port, B.port);
   });
 
   // --- popup -----------------------------------------------------------------
@@ -201,9 +201,9 @@ try {
     await page.goto(PAGE);
     await sleep(600); // let the content script learn that servers are running
     await page.clickSelector('input[data-slot="0"]');
-    await until(() => page.shadowText("filebridge-picker", "h1"), 5000, "picker");
+    await until(() => page.shadowText("botdrop-picker", "h1"), 5000, "picker");
     await page.type(path.join(fixtures, "shot-3.png"));
-    await until(async () => /shot-3\.png/.test((await page.shadowText("filebridge-picker", ".status")) ?? ""), 5000, "✓ found");
+    await until(async () => /shot-3\.png/.test((await page.shadowText("botdrop-picker", ".status")) ?? ""), 5000, "✓ found");
     await page.screenshot(path.join(out, "picker-light.png"));
     await page.press("Enter", "Enter", 13);
     await until(async () => (await page.eval("report()[0].files[0]"))?.startsWith("shot-3.png"), 5000, "attached");
@@ -212,22 +212,22 @@ try {
   await step("the picker routes ~ and relative paths, and marks locked or missing ones", async () => {
     await page.setDark(true);
     await page.clickSelector('input[data-slot="1"]');
-    await until(() => page.shadowText("filebridge-picker", "h1"), 5000, "picker");
+    await until(() => page.shadowText("botdrop-picker", "h1"), 5000, "picker");
     await page.type("nested/deep.txt");
-    await until(async () => /deep\.txt/.test((await page.shadowText("filebridge-picker", ".status")) ?? ""), 5000, "found");
+    await until(async () => /deep\.txt/.test((await page.shadowText("botdrop-picker", ".status")) ?? ""), 5000, "found");
     await page.screenshot(path.join(out, "picker-dark.png"));
     await page.press("Escape", "Escape", 27);
-    await until(async () => !(await page.shadowText("filebridge-picker", "h1")), 3000, "closed");
+    await until(async () => !(await page.shadowText("botdrop-picker", "h1")), 3000, "closed");
     assert.deepEqual(await page.eval("report()[1].files"), [], "Esc leaves the input untouched");
     await page.setDark(false);
   });
 
   await step("the picker takes several files for a multiple input", async () => {
     await page.clickSelector("#multi");
-    await until(() => page.shadowText("filebridge-picker", "h1"), 5000, "picker");
+    await until(() => page.shadowText("botdrop-picker", "h1"), 5000, "picker");
     for (const name of ["shot-1.png", "notes.txt"]) {
       await page.type(path.join(fixtures, name));
-      await until(async () => new RegExp(name.replace(".", "\\.")).test((await page.shadowText("filebridge-picker", ".status")) ?? ""), 5000, name);
+      await until(async () => new RegExp(name.replace(".", "\\.")).test((await page.shadowText("botdrop-picker", ".status")) ?? ""), 5000, name);
       await page.press("Enter", "Enter", 13); // adds to the list
       await sleep(100);
     }
@@ -242,7 +242,7 @@ try {
     await sleep(600);
     await page.clickSelector('input[data-slot="2"]');
     await sleep(400);
-    assert.equal(await page.shadowText("filebridge-picker", "h1"), null);
+    assert.equal(await page.shadowText("botdrop-picker", "h1"), null);
     await popup.eval("document.getElementById('intercept').click()");
   });
 

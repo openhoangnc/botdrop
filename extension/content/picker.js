@@ -1,4 +1,4 @@
-// filebridge picker: the dialog that replaces the OS file dialog.
+// botdrop picker: the dialog that replaces the OS file dialog.
 // ISOLATED world; loaded before bridge.js, which constructs it.
 //
 // It lives in a CLOSED shadow root, so page scripts cannot read the paths,
@@ -10,7 +10,7 @@
 // so unlocking happens in the toolbar popup instead.
 
 // eslint-disable-next-line no-unused-vars
-class FilebridgePicker {
+class BotdropPicker {
   /**
    * @param {object} o
    * @param {"input"|"drop"} o.mode
@@ -42,15 +42,15 @@ class FilebridgePicker {
   build() {
     const { mode } = this.o;
     const title = mode === "drop" ? "Drop files onto the page" : this.multiple ? "Attach files" : "Attach a file";
-    this.host = document.createElement("filebridge-picker");
+    this.host = document.createElement("botdrop-picker");
     this.host.style.cssText = "all: initial !important; position: fixed !important;";
     const root = this.host.attachShadow({ mode: "closed" });
     root.innerHTML = `
       <style>${PICKER_CSS}</style>
-      <dialog aria-labelledby="fb-title">
+      <dialog aria-labelledby="bd-title">
         <header>
           <span class="mark" aria-hidden="true"></span>
-          <h1 id="fb-title">${title}</h1>
+          <h1 id="bd-title">${title}</h1>
           <kbd title="Press Esc to cancel">Esc</kbd>
         </header>
         <input class="path" type="text" spellcheck="false" autocomplete="off" autocapitalize="off"
@@ -125,10 +125,10 @@ class FilebridgePicker {
     this.foldersEl.hidden = !servers.length;
 
     if (!servers.length) {
-      this.notice("No folder is being served any more. Start one with", "filebridge --root <folder>");
+      this.notice("No folder is being served any more. Start one with", "botdrop --root <folder>");
     } else if (!open.length) {
       this.notice(
-        locked.length === 1 ? "This folder is locked. Paste its token in the filebridge toolbar popup." : "These folders are locked. Paste a token in the filebridge toolbar popup.",
+        locked.length === 1 ? "This folder is locked. Paste its token in the botdrop toolbar popup." : "These folders are locked. Paste a token in the botdrop toolbar popup.",
         null,
         "Open the popup",
       );
@@ -164,7 +164,7 @@ class FilebridgePicker {
 
   async unlock() {
     const opened = await this.o.unlock();
-    if (!opened) this.notice("Click the filebridge button in the toolbar and paste the token there.");
+    if (!opened) this.notice("Click the botdrop button in the toolbar and paste the token there.");
   }
 
   notice(text, code, action) {
@@ -213,7 +213,7 @@ class FilebridgePicker {
       this.status("info", "That is a folder. Keep typing to pick a file inside it.");
       this.where(r);
     } else if (r.problem === "locked-root") {
-      this.status("warn", "That folder is locked. Unlock it in the filebridge toolbar popup.");
+      this.status("warn", "That folder is locked. Unlock it in the botdrop toolbar popup.");
     } else if (r.problem === "outside") {
       this.status("warn", "That path is not inside a served folder.");
     } else if (r.problem === "locked" || r.problem === "none") {
@@ -404,7 +404,7 @@ const PICKER_CSS = `
     font: 400 14px/1.45 var(--body); letter-spacing: normal; text-align: left;
     text-transform: none; white-space: normal; word-spacing: normal; direction: ltr;
     color-scheme: light; -webkit-font-smoothing: antialiased;
-    animation: fb-open .14s ease-out;
+    animation: bd-open .14s ease-out;
   }
   @media (prefers-color-scheme: dark) {
     dialog {
@@ -417,7 +417,7 @@ const PICKER_CSS = `
     }
   }
   dialog::backdrop { background: rgba(17, 24, 33, .42); }
-  @keyframes fb-open { from { opacity: 0; transform: translateY(6px) scale(.985); } }
+  @keyframes bd-open { from { opacity: 0; transform: translateY(6px) scale(.985); } }
   @media (prefers-reduced-motion: reduce) { dialog { animation: none; } }
   *, *::before, *::after { box-sizing: border-box; }
 

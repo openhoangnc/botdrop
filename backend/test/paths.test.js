@@ -7,12 +7,12 @@ import { tempRoot, write } from "./helpers.js";
 
 test("resolveWithin keeps every path inside root", async (t) => {
   const root = tempRoot(t);
-  const home = tempRoot(t, "fb-home-");
+  const home = tempRoot(t, "bd-home-");
   write(path.join(root, "a.txt"), "hello");
   write(path.join(root, "sub", "b.txt"), "world");
 
   // An "outside" tree, plus links from inside root that point into it.
-  const outside = tempRoot(t, "fb-outside-");
+  const outside = tempRoot(t, "bd-outside-");
   write(path.join(outside, "secret.txt"), "TOP SECRET");
   fs.symlinkSync(outside, path.join(root, "escape"));
   fs.symlinkSync(outside, path.join(root, "sub", "toevil"));
@@ -85,7 +85,7 @@ test("an absolute path that aliases into root is allowed", async (t) => {
   // /tmp is a symlink to /private/tmp on macOS; mimic that with our own link.
   const root = tempRoot(t);
   write(path.join(root, "a.txt"), "hello");
-  const linkParent = tempRoot(t, "fb-link-");
+  const linkParent = tempRoot(t, "bd-link-");
   const alias = path.join(linkParent, "alias");
   fs.symlinkSync(root, alias);
   assert.equal(await resolveWithin(root, path.join(alias, "a.txt")), path.join(root, "a.txt"));

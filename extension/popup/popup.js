@@ -1,4 +1,4 @@
-// filebridge toolbar popup: the served folders, token entry, Stop buttons and
+// botdrop toolbar popup: the served folders, token entry, Stop buttons and
 // the interception switch. Tokens are typed here, in the extension's own page,
 // because anything typed into a web page can be read by that page.
 

@@ -8,7 +8,7 @@ export const TOKEN = "123456";
 export const AUTH = { Authorization: `Bearer ${TOKEN}` };
 
 /** A canonical temp dir (macOS puts tmpdir behind a /var -> /private/var link). */
-export function tempRoot(t, prefix = "fb-root-") {
+export function tempRoot(t, prefix = "bd-root-") {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;

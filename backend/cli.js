@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// filebridge: serve one folder to the filebridge Chrome extension.
-// Run `filebridge help` for usage. See README.md for the security model.
+// botdrop: serve one folder to the botdrop Chrome extension.
+// Run `botdrop help` for usage. See README.md for the security model.
 
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
@@ -14,17 +14,17 @@ import { PORT_FIRST, PORT_LAST, discover, listenInRange, stopDaemon } from "./po
 import { Daemon, VERSION } from "./server.js";
 import { displayToken, newToken, normalizeToken } from "./tokens.js";
 
-const USAGE = `filebridge ${VERSION}: serve a folder to the filebridge Chrome extension
+const USAGE = `botdrop ${VERSION}: serve a folder to the botdrop Chrome extension
 
 Usage
-  filebridge --root DIR [options]    start a server (any number can run at once)
-  filebridge list [--json]           show the servers that are running
-  filebridge stop PORT... | --all    stop servers
-  filebridge version
+  botdrop --root DIR [options]    start a server (any number can run at once)
+  botdrop list [--json]           show the servers that are running
+  botdrop stop PORT... | --all    stop servers
+  botdrop version
 
 Options
   --root DIR           folder to serve; every path must resolve inside it (required)
-  --automation         let page scripts use window.filebridge after unlock(token)
+  --automation         let page scripts use window.botdrop after unlock(token)
   --idle DURATION      stop after this long without file activity (default 10m)
   --exit-with-parent   also stop when the process that started this one exits
   --token DIGITS       use this token (4-12 digits) instead of a random one
@@ -37,8 +37,8 @@ extension's Stop button, or on Ctrl-C.
 class UsageError extends Error {}
 
 main(process.argv.slice(2)).catch((err) => {
-  console.error(`filebridge: ${err.message}`);
-  if (err instanceof UsageError) console.error("Run `filebridge help` for usage.");
+  console.error(`botdrop: ${err.message}`);
+  if (err instanceof UsageError) console.error("Run `botdrop help` for usage.");
   process.exit(err instanceof UsageError ? 2 : 1);
 });
 
@@ -119,12 +119,12 @@ function printBanner({ daemon, token, exitWithParent }) {
   const shown = displayToken(token);
   const stops = `after ${formatDuration(daemon.idleMs)} without file activity${exitWithParent ? ", or when its parent exits" : ""}`;
   const lines = [
-    `filebridge ${VERSION} serving ${daemon.root}`,
+    `botdrop ${VERSION} serving ${daemon.root}`,
     `  url         http://127.0.0.1:${daemon.port} (loopback only)`,
     `  token       ${shown}`,
     daemon.automation
-      ? "  automation  on: page scripts may use window.filebridge after unlock"
-      : "  automation  off: typed-path picker only (--automation enables window.filebridge)",
+      ? "  automation  on: page scripts may use window.botdrop after unlock"
+      : "  automation  off: typed-path picker only (--automation enables window.botdrop)",
     `  stops       ${stops}`,
     "",
   ];
@@ -132,13 +132,13 @@ function printBanner({ daemon, token, exitWithParent }) {
     lines.push(
       "In the page's JS context, once per page load:",
       "",
-      `    await window.filebridge.unlock('${shown}')`,
-      "    await window.filebridge.attach('input[type=file]', 'path/in/root.png')",
+      `    await window.botdrop.unlock('${shown}')`,
+      "    await window.botdrop.attach('input[type=file]', 'path/in/root.png')",
       "",
-      "Or paste the token into the filebridge toolbar popup to use the picker.",
+      "Or paste the token into the botdrop toolbar popup to use the picker.",
     );
   } else {
-    lines.push("Unlock it: click the filebridge toolbar button and paste the token.");
+    lines.push("Unlock it: click the botdrop toolbar button and paste the token.");
   }
   lines.push("File reads are logged below.", "");
   process.stdout.write(lines.join("\n") + "\n");
@@ -182,7 +182,7 @@ async function list(argv) {
   const servers = await discover();
   if (values.json) return void console.log(JSON.stringify(servers, null, 2));
   if (!servers.length) {
-    return void console.log(`No filebridge server is running (checked 127.0.0.1:${PORT_FIRST}-${PORT_LAST}).`);
+    return void console.log(`No botdrop server is running (checked 127.0.0.1:${PORT_FIRST}-${PORT_LAST}).`);
   }
   const rows = servers.map((s) => [
     String(s.port),
@@ -205,13 +205,13 @@ async function stop(argv) {
 
   const servers = await discover();
   const wanted = values.all ? servers.map((s) => s.port) : positionals.map(parsePort);
-  if (values.all && !wanted.length) return void console.log("No filebridge server is running.");
+  if (values.all && !wanted.length) return void console.log("No botdrop server is running.");
 
   let failed = false;
   for (const port of wanted) {
     const info = servers.find((s) => s.port === port);
     if (!info) {
-      console.error(`filebridge: no filebridge server on port ${port}`);
+      console.error(`botdrop: no botdrop server on port ${port}`);
       failed = true;
       continue;
     }
@@ -219,7 +219,7 @@ async function stop(argv) {
       await stopDaemon(info);
       console.log(`stopped :${port} ${info.root}`);
     } catch (err) {
-      console.error(`filebridge: ${err.message}`);
+      console.error(`botdrop: ${err.message}`);
       failed = true;
     }
   }

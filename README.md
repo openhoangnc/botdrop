@@ -1,39 +1,48 @@
-# filebridge
+# botdrop
 
-Attach local files to web pages by typing a path instead of clicking through
-the OS file dialog. A small Node server serves one folder on `127.0.0.1`; a
-Chrome extension replaces file dialogs with a path picker and hands the bytes
-to the page.
+Let AI browser agents and scripts attach local files to web pages, at any
+size, without the OS file dialog.
 
-It also gives page scripts (and agents driving the browser) a
-`window.filebridge` API for attaching or reading files of any size. Claude in
-Chrome's `file_upload` stops at 50 MB per file; filebridge streams large files
-in chunks, so a 120 MB video uploads the same way a 2 KB text file does.
+botdrop is a small Node server that serves one folder on `127.0.0.1`, plus a
+Chrome extension. Page scripts get a `window.botdrop` API: `attach`,
+`attachMany`, `drop`, `read`. People get a path picker in place of the file
+dialog. Claude in Chrome's `file_upload` stops at 50 MB per file; botdrop
+streams files in 4 MB chunks, so a 120 MB video uploads the same way a 2 KB
+text file does.
 
 ```
- terminal                          Chrome
- ┌──────────────────────┐          ┌──────────────── extension ────────────────┐
- │ filebridge --root A  │ :8765 ◄──┤ background  finds servers, holds tokens,  │
- │ filebridge --root B  │ :8766 ◄──┤             streams files in 4 MB chunks  │
- │ …up to 20 at once    │          │ picker      replaces <input type=file>    │
- └──────────────────────┘          │ page API    window.filebridge             │
-                                   └───────────────────────────────────────────┘
+ terminal                         Chrome
+ ┌─────────────────────┐          ┌──────────────── extension ────────────────┐
+ │ botdrop --root A    │ :8765 ◄──┤ background  finds servers, holds tokens,  │
+ │ botdrop --root B    │ :8766 ◄──┤             streams files in 4 MB chunks  │
+ │ …up to 20 at once   │          │ picker      replaces <input type=file>    │
+ └─────────────────────┘          │ page API    window.botdrop                │
+                                  └───────────────────────────────────────────┘
 ```
 
 Requires Node 20.11+ and Chrome 116+. No npm dependencies.
 
+## Install
+
+```bash
+npx botdrop --root ~/Pictures        # run without installing
+npm install -g botdrop               # or install the `botdrop` command
+```
+
+The extension's Chrome Web Store listing is in review. Until it is live, load
+it from source: clone this repo, open `chrome://extensions`, turn on Developer
+mode, press **Load unpacked** and pick `extension/`.
+
 ## Quick start
 
 ```bash
-npm link            # puts `filebridge` on your PATH (or run node backend/cli.js)
-filebridge --root ~/Pictures
+botdrop --root ~/Pictures
 ```
 
 The server prints its port and a token like `482-913`. Then:
 
-1. Load the extension: `chrome://extensions` → Developer mode → **Load unpacked** → pick `extension/`.
-2. Click the filebridge toolbar icon, paste the token, press **Unlock**.
-3. Click any file input on any page. The picker opens; type a path such as
+1. Click the botdrop toolbar icon, paste the token, press **Unlock**.
+2. Click any file input on any page. The picker opens; type a path such as
    `~/Pictures/cat.png` (or `cat.png`, relative to the served folder) and press **Attach**.
 
 **Use the system dialog** in the picker falls back to Chrome's own dialog. The
@@ -45,16 +54,16 @@ Run as many as you like, one per folder. Each takes the first free port in
 **8765–8784**, and starting one never disturbs another.
 
 ```bash
-filebridge --root ~/work/site-a
-filebridge --root ~/work/assets --automation --idle 30m
-filebridge list                 # port, pid, root, idle time left
-filebridge stop 8766            # or: filebridge stop --all
+botdrop --root ~/work/site-a
+botdrop --root ~/work/assets --automation --idle 30m
+botdrop list                 # port, pid, root, idle time left
+botdrop stop 8766            # or: botdrop stop --all
 ```
 
 | Option | Meaning |
 |---|---|
 | `--root DIR` | Folder to serve. Every path must resolve inside it, symlinks included. Required. |
-| `--automation` | Let page scripts use `window.filebridge` once they call `unlock(token)`. |
+| `--automation` | Let page scripts use `window.botdrop` once they call `unlock(token)`. |
 | `--idle DURATION` | Stop after this long without file activity. Default `10m`. Accepts `90`, `90s`, `10m`, `1h30m`. |
 | `--exit-with-parent` | Also stop when the process that started this one exits (useful from scripts and agents). |
 | `--token DIGITS` | Fixed 4–12 digit token instead of a random 6-digit one. The extension re-unlocks a restarted server with the same root and token by itself. |
@@ -62,7 +71,7 @@ filebridge stop 8766            # or: filebridge stop --all
 
 A server always ends itself: after the idle timeout (status polls do not count
 as activity; a download in progress does), from the popup's **Stop** button,
-from `filebridge stop`, or on Ctrl-C.
+from `botdrop stop`, or on Ctrl-C.
 
 ## The extension
 
@@ -74,13 +83,13 @@ from `filebridge stop`, or on Ctrl-C.
 Tokens are only ever typed into the popup, never into a page, where page
 scripts could read the keystrokes.
 
-## Automation: `window.filebridge`
+## Automation: `window.botdrop`
 
 Start the server with `--automation`; its banner prints the snippet to paste.
 Once per page load:
 
 ```js
-await window.filebridge.unlock("482-913")
+await window.botdrop.unlock("482-913")
 ```
 
 | Call | Returns |
@@ -100,11 +109,11 @@ await window.filebridge.unlock("482-913")
 array, absolute, `~/…`, or relative to the root.
 
 ```js
-const { entries } = await filebridge.list("shots/en", { glob: "*.png" })
-await filebridge.attachMany(entries.map((e, i) => [i, `shots/en/${e.name}`]))
+const { entries } = await botdrop.list("shots/en", { glob: "*.png" })
+await botdrop.attachMany(entries.map((e, i) => [i, `shots/en/${e.name}`]))
 
-await filebridge.attach("#video", "renders/final.mp4")        // no 50 MB cap
-const config = await filebridge.readJSON("data/locales.json") // past a strict CSP
+await botdrop.attach("#video", "renders/final.mp4")        // no 50 MB cap
+const config = await botdrop.readJSON("data/locales.json") // past a strict CSP
 ```
 
 Each call resolves after the page has received the files, so the page's
@@ -112,14 +121,15 @@ framework has already seen the change when `await` returns.
 
 ## For AI agents
 
-[`skills/filebridge/SKILL.md`](skills/filebridge/SKILL.md) is a step-by-step
-guide for an agent driving Chrome: when to use filebridge instead of
+[`skills/botdrop/SKILL.md`](skills/botdrop/SKILL.md) is a step-by-step
+guide for an agent driving Chrome: when to use botdrop instead of
 `file_upload`, how to start a server and unlock a page, the API, and what each
 error means. It uses the Agent Skills format, so Claude Code can load it as a
-skill:
+skill. The npm package includes it:
 
 ```bash
-ln -s "$PWD/skills/filebridge" ~/.claude/skills/filebridge
+npm install -g botdrop
+ln -s "$(npm root -g)/botdrop/skills/botdrop" ~/.claude/skills/botdrop
 ```
 
 Other agents can read the same file as plain Markdown.
@@ -148,6 +158,7 @@ Other agents can read the same file as plain Markdown.
 npm test            # backend unit tests (node:test)
 npm run e2e         # real headless Chrome + extension + 3 servers; add -- --headed to watch
 npm run icons       # re-render extension/icons/*.png from icon.svg
+npm run pack:extension   # dist/botdrop-extension-<version>.zip for the Web Store
 ```
 
 `testpage/` has eight upload slots, a multiple-file input and a dropzone, and
@@ -156,8 +167,12 @@ logs every event it gets. Serve it over http (content scripts don't run on
 
 ```bash
 python3 -m http.server 8931 --directory testpage
-filebridge --root testpage/fixtures --automation
+node backend/cli.js --root testpage/fixtures --automation
 ```
 
-After editing extension code, press reload on the filebridge card in
+After editing extension code, press reload on the botdrop card in
 `chrome://extensions` and reload the page.
+
+## License
+
+MIT. See [PRIVACY.md](PRIVACY.md) for what the extension does with data.

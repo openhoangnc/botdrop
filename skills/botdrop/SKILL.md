@@ -1,14 +1,14 @@
 ---
-name: filebridge
+name: botdrop
 description: Put local files into a web page from a browser-automation session. Covers file inputs (including hidden, multiple and many-slot forms), dropzones, and reading local data into a page past a strict CSP. Use when an agent driving Chrome needs to upload or attach a file, especially one over 50 MB (the limit of Claude in Chrome's file_upload), many files at once, or a file into a dropzone with no input.
 ---
 
-# filebridge for agents
+# botdrop for agents
 
-filebridge has two parts:
+botdrop has two parts:
 
-- a local server (`filebridge`) that serves one folder on 127.0.0.1;
-- a Chrome extension that gives every page a `window.filebridge` API.
+- a local server (`botdrop`) that serves one folder on 127.0.0.1;
+- a Chrome extension that gives every page a `window.botdrop` API.
 
 You start the server, unlock the page with the server's token, and call
 `attach`, `drop` or `read` from page JavaScript. File bytes go from disk to the
@@ -20,21 +20,22 @@ A 120 MB file takes about a second.
 | Situation | Use |
 |---|---|
 | One small file (under 50 MB) into a visible input, with Claude in Chrome available | `file_upload` is enough |
-| A file over 50 MB | filebridge |
-| Many inputs at once (a row of upload slots) | filebridge `attachMany`, one call |
-| A dropzone with no `<input type=file>` | filebridge `drop` |
-| Bulk local data into a page whose CSP blocks eval or pasting | filebridge `readJSON` / `read` |
+| A file over 50 MB | botdrop |
+| Many inputs at once (a row of upload slots) | botdrop `attachMany`, one call |
+| A dropzone with no `<input type=file>` | botdrop `drop` |
+| Bulk local data into a page whose CSP blocks eval or pasting | botdrop `readJSON` / `read` |
 
 ## What must already be true
 
 1. **The extension is loaded in the browser you drive.** You cannot install it
-   yourself. To check, run `typeof window.filebridge` in the page. `"object"`
+   yourself. To check, run `typeof window.botdrop` in the page. `"object"`
    means it is there. `"undefined"` means it is missing or inactive on this tab.
-   Ask the user to load `extension/` from the filebridge repo at
-   `chrome://extensions` (Developer mode, then Load unpacked) and reload the tab.
+   Ask the user to install the botdrop extension (Chrome Web Store, or
+   `extension/` from https://github.com/openhoangnc/botdrop loaded unpacked at
+   `chrome://extensions`) and reload the tab.
 2. **Your JavaScript runs in the page's main world**, where the page's own
    scripts run. A tool that evaluates in an isolated world will not see
-   `window.filebridge`.
+   `window.botdrop`.
 3. **The page is http(s)**, top frame. Content scripts do not run on `file://`,
    `chrome://` pages or the Chrome Web Store, and inputs inside iframes are out of reach.
 
@@ -47,12 +48,12 @@ directory. Pin a random token so you don't have to parse the output:
 
 ```bash
 TOKEN=$(node -p 'crypto.randomInt(100000, 1000000)')
-filebridge --root /path/to/folder --automation --token "$TOKEN" --idle 15m \
-  > /tmp/filebridge-$TOKEN.log 2>&1 &
+botdrop --root /path/to/folder --automation --token "$TOKEN" --idle 15m \
+  > /tmp/botdrop-$TOKEN.log 2>&1 &
 ```
 
 - Run it in the background. It keeps running until it is stopped or goes idle.
-- If `filebridge` is not on PATH, run `node <repo>/backend/cli.js` with the same arguments.
+- If `botdrop` is not on PATH, run `npx botdrop` with the same arguments.
 - `--automation` is required, because without it pages cannot unlock the server.
 - Each server stops after `--idle` without file activity (default `10m`). Set it
   longer than the gaps in your task.
@@ -64,20 +65,20 @@ filebridge --root /path/to/folder --automation --token "$TOKEN" --idle 15m \
 Check that it is up:
 
 ```bash
-filebridge list            # PORT  PID  AUTOMATION  STOPS IN  ROOT
-filebridge list --json     # same, machine-readable
+botdrop list            # PORT  PID  AUTOMATION  STOPS IN  ROOT
+botdrop list --json     # same, machine-readable
 ```
 
 ### 2. Unlock the page (once per page load)
 
 ```js
-await window.filebridge.unlock("123456")   // the token; "123-456" works too
+await window.botdrop.unlock("123456")   // the token; "123-456" works too
 // → { unlocked: true, root: "/path/to/folder", port: 8765 }
 ```
 
 The unlock binds this tab to the server that owns the token and lasts until
 the page reloads or navigates. Unlock again after any navigation.
-`await window.filebridge.status()` reports `{unlocked, root, port}` at any time.
+`await window.botdrop.status()` reports `{unlocked, root, port}` at any time.
 
 ### 3. Do the work
 
@@ -85,7 +86,7 @@ Paths may be absolute, `~/…`, or relative to the server's root. Every path
 must resolve inside the root.
 
 ```js
-const fb = window.filebridge
+const fb = window.botdrop
 
 // One input. target: CSS selector, element, or index among input[type=file].
 await fb.attach("#video", "renders/final.mp4")
@@ -120,7 +121,7 @@ file name, a preview or an upload progress bar in the page.
 ### 4. Stop the server when done
 
 ```bash
-filebridge stop 8765       # or: filebridge stop --all
+botdrop stop 8765       # or: botdrop stop --all
 ```
 
 If you forget, it stops by itself after the idle timeout.
@@ -129,10 +130,10 @@ If you forget, it stops by itself after the idle timeout.
 
 | Message contains | Fix |
 |---|---|
-| `locked: call await window.filebridge.unlock(...)` | Unlock first. The page probably reloaded. |
+| `locked: call await window.botdrop.unlock(...)` | Unlock first. The page probably reloaded. |
 | `that server was started without --automation` | Restart the server with `--automation`. |
-| `no filebridge server is running` | Start one (step 1). |
-| `no running filebridge server accepted that token` | Wrong token. Check `filebridge list` and the log file. |
+| `no botdrop server is running` | Start one (step 1). |
+| `no running botdrop server accepted that token` | Wrong token. Check `botdrop list` and the log file. |
 | `the server refused the token` | The server restarted with a new token. Restart it with the same `--token`, or unlock with the new one. |
 | `permission denied` | The OS won't let the server read that file. |
 | `too many wrong tokens` | Wait one minute. The limit is 10 wrong tokens per minute. |
@@ -141,7 +142,7 @@ If you forget, it stops by itself after the idle timeout.
 | `no such file` | Check the path with `stat` or `list`. |
 | `that input takes one file` | The input has no `multiple`. Pass one path. |
 | `no file input at index N`, `nothing matches` | Wrong target. Count `document.querySelectorAll('input[type=file]')`. |
-| `the extension is not active on this page; reload it`, `filebridge was updated; reload this page` | Reload the tab, then unlock again. |
+| `the extension is not active on this page; reload it`, `botdrop was updated; reload this page` | Reload the tab, then unlock again. |
 
 ## Things to know
 
@@ -152,4 +153,4 @@ If you forget, it stops by itself after the idle timeout.
 - Every file read is logged in the server's output, which is your log file
   from step 1.
 - A human can use the same server without scripting. They paste the token into
-  the filebridge toolbar popup, and clicking a file input then opens a path picker.
+  the botdrop toolbar popup, and clicking a file input then opens a path picker.

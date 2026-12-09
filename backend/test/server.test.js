@@ -41,7 +41,7 @@ test("/hello is public and describes the daemon", async (t) => {
   const res = await get("/hello", {});
   assert.equal(res.status, 200);
   const body = await res.json();
-  assert.equal(body.app, "filebridge");
+  assert.equal(body.app, "botdrop");
   assert.equal(body.version, VERSION);
   assert.equal(body.id, "testid01");
   assert.equal(body.port, daemon.port);
@@ -104,12 +104,12 @@ test("/file streams bytes with type, length and name", async (t) => {
   let res = await get(`/file?path=${encodeURIComponent(path.join(root, "a.txt"))}`);
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("content-length"), "5");
-  assert.equal(res.headers.get("x-filebridge-name"), "a.txt");
+  assert.equal(res.headers.get("x-botdrop-name"), "a.txt");
   assert.equal(await res.text(), "hello");
 
   res = await get("/file?path=pic.png");
   assert.equal(res.headers.get("content-type"), "image/png");
-  assert.equal(res.headers.get("x-filebridge-type"), "image/png");
+  assert.equal(res.headers.get("x-botdrop-type"), "image/png");
   await res.arrayBuffer();
 
   res = await get("/file?path=sub/b.txt");
@@ -122,12 +122,12 @@ test("/file gives an unknown extension an empty type, like a native picker", asy
   const { get } = await startDaemon(t, { root });
   const res = await get("/file?path=data.weird");
   assert.equal(res.headers.get("content-type"), "application/octet-stream");
-  assert.equal(res.headers.get("x-filebridge-type"), "");
+  assert.equal(res.headers.get("x-botdrop-type"), "");
   await res.arrayBuffer();
 });
 
 test("/file expands ~ to the home directory", async (t) => {
-  const home = tempRoot(t, "fb-home-");
+  const home = tempRoot(t, "bd-home-");
   write(path.join(home, "Desktop", "shot.png"), "png");
   const { get } = await startDaemon(t, { root: home, home });
   const res = await get(`/file?path=${encodeURIComponent("~/Desktop/shot.png")}`);
@@ -203,7 +203,7 @@ test("/list refuses what it must", async (t) => {
 
 test("/list follows a symlink only when it stays inside root", async (t) => {
   const root = tempRoot(t);
-  const outside = tempRoot(t, "fb-outside-");
+  const outside = tempRoot(t, "bd-outside-");
   write(path.join(root, "real.txt"), "12345");
   write(path.join(outside, "secret.txt"), "TOP SECRET!!");
   fs.symlinkSync(path.join(root, "real.txt"), path.join(root, "inside-link"));

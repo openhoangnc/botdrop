@@ -1,17 +1,43 @@
 {
-  "name": "filebridge",
+  "name": "botdrop",
   "version": "0.3.0",
-  "description": "Attach local files to web pages by typing a path, or from a script: a Chrome extension plus loopback daemons, one per served folder.",
-  "private": true,
+  "description": "Let AI browser agents and scripts attach local files of any size to web pages: a Chrome extension plus small local servers, one per folder.",
+  "keywords": [
+    "ai-agent",
+    "browser-automation",
+    "file-upload",
+    "chrome-extension",
+    "claude",
+    "mcp",
+    "playwright",
+    "puppeteer",
+    "cdp",
+    "upload"
+  ],
+  "homepage": "https://github.com/openhoangnc/botdrop#readme",
+  "bugs": {
+    "url": "https://github.com/openhoangnc/botdrop/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/openhoangnc/botdrop.git"
+  },
+  "license": "MIT",
+  "author": "openhoangnc",
   "type": "module",
   "bin": {
-    "filebridge": "backend/cli.js"
+    "botdrop": "backend/cli.js"
   },
+  "files": [
+    "backend/*.js",
+    "skills/"
+  ],
   "scripts": {
     "start": "node backend/cli.js",
     "test": "node --test \"backend/test/*.test.js\"",
     "e2e": "node scripts/e2e.mjs",
-    "icons": "node scripts/icons.mjs"
+    "icons": "node scripts/icons.mjs",
+    "pack:extension": "node scripts/pack-extension.mjs"
   },
   "engines": {
     "node": ">=20.11"

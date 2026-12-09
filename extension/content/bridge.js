@@ -1,36 +1,36 @@
-// filebridge bridge: ISOLATED world, document_start.
+// botdrop bridge: ISOLATED world, document_start.
 //
 // Sits between page.js (MAIN world, no chrome.* access) and the service
 // worker. It owns:
 //   - the private channel to page.js (one MessagePort, see page.js),
 //   - the "is any server running" state that turns interception on,
 //   - the picker (picker.js), and
-//   - window.filebridge calls: the page's token lives here, never in the DOM.
+//   - window.botdrop calls: the page's token lives here, never in the DOM.
 
 (() => {
   "use strict";
 
   const channel = new MessageChannel();
-  window.postMessage("filebridge:connect", "*", [channel.port2]);
+  window.postMessage("botdrop:connect", "*", [channel.port2]);
   const toPage = (msg) => channel.port1.postMessage(msg);
   channel.port1.onmessage = (e) => fromPage(e.data);
 
   let alive = true; // false once the extension is reloaded under this page
   let servers = [];
   let interceptOn = true;
-  let pageAccess = null; // {token, server} after window.filebridge.unlock()
+  let pageAccess = null; // {token, server} after window.botdrop.unlock()
   let picker = null;
 
   // ---- service worker ------------------------------------------------------
 
   async function sw(msg) {
-    if (!alive) throw new Error("filebridge was updated; reload this page");
+    if (!alive) throw new Error("botdrop was updated; reload this page");
     let res;
     try {
       res = await chrome.runtime.sendMessage(msg);
     } catch (err) {
       if (!chrome.runtime?.id) shutDown();
-      throw new Error(alive ? err.message : "filebridge was updated; reload this page");
+      throw new Error(alive ? err.message : "botdrop was updated; reload this page");
     }
     if (!res?.ok) throw new Error(res?.error ?? "no answer from the extension");
     return res;
@@ -79,7 +79,7 @@
         port = chrome.runtime.connect({ name: "read" });
       } catch (err) {
         if (!chrome.runtime?.id) shutDown();
-        return reject(new Error("filebridge was updated; reload this page"));
+        return reject(new Error("botdrop was updated; reload this page"));
       }
       const files = [];
       let current = null;
@@ -140,7 +140,7 @@
 
   function fromPage(msg) {
     if (!alive) {
-      if (msg?.kind === "call") toPage({ kind: "result", id: msg.id, ok: false, error: "filebridge: reload this page" });
+      if (msg?.kind === "call") toPage({ kind: "result", id: msg.id, ok: false, error: "botdrop: reload this page" });
       return;
     }
     if (msg?.kind === "open") openPicker(msg);
@@ -151,7 +151,7 @@
     try {
       toPage({ kind: "result", id, ok: true, value: await pageCall(method, args ?? {}) });
     } catch (err) {
-      const text = err.message.startsWith("filebridge:") ? err.message : `filebridge: ${err.message}`;
+      const text = err.message.startsWith("botdrop:") ? err.message : `botdrop: ${err.message}`;
       toPage({ kind: "result", id, ok: false, error: text });
     }
   }
@@ -169,7 +169,7 @@
       pageAccess = { token: args.token, server };
       return accessInfo();
     }
-    if (!pageAccess) throw new Error('locked: call await window.filebridge.unlock("<token>") first');
+    if (!pageAccess) throw new Error('locked: call await window.botdrop.unlock("<token>") first');
 
     const ask = async (type, extra) => {
       const res = await sw({ type, token: pageAccess.token, id: pageAccess.server.id, ...extra });
@@ -201,7 +201,7 @@
       if (mode === "input") toPage({ kind: "cancel", openId });
       return;
     }
-    picker = new FilebridgePicker({
+    picker = new BotdropPicker({
       mode,
       accept,
       multiple,

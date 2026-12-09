@@ -14,7 +14,7 @@ import { fixtureRoot } from "./helpers.js";
 const CLI = fileURLToPath(new URL("../cli.js", import.meta.url));
 const run = promisify(execFile);
 
-/** Start `filebridge` with args; resolves once its banner names the port. */
+/** Start `botdrop` with args; resolves once its banner names the port. */
 function startServer(t, args) {
   const proc = spawn(process.execPath, [CLI, ...args], { stdio: ["ignore", "pipe", "pipe"] });
   let out = "";
@@ -74,7 +74,7 @@ test("file activity keeps a server alive past --idle", async (t) => {
     await fetch(`http://127.0.0.1:${s.port}/stat?path=a.txt`, { headers }).then((r) => r.arrayBuffer());
     await new Promise((r) => setTimeout(r, 300));
   }
-  assert.equal((await hello(s.port)).app, "filebridge", "still running after 1.8s of activity");
+  assert.equal((await hello(s.port)).app, "botdrop", "still running after 1.8s of activity");
 });
 
 test("--exit-with-parent stops the server when its parent exits", async (t) => {
@@ -106,13 +106,13 @@ test("--exit-with-parent stops the server when its parent exits", async (t) => {
   assert.equal(alive, false, `server ${pid} outlived its parent:\n${out}`);
 });
 
-test("`filebridge stop PORT` stops that server only", async (t) => {
+test("`botdrop stop PORT` stops that server only", async (t) => {
   const a = await startServer(t, ["--root", fixtureRoot(t)]);
   const b = await startServer(t, ["--root", fixtureRoot(t)]);
   const { stdout } = await run(process.execPath, [CLI, "stop", String(a.port)]);
   assert.match(stdout, new RegExp(`stopped :${a.port}`));
   assert.equal(await a.exited, 0);
-  assert.equal((await hello(b.port)).app, "filebridge", "the other server is untouched");
+  assert.equal((await hello(b.port)).app, "botdrop", "the other server is untouched");
 });
 
 test("usage errors exit with status 2", async () => {

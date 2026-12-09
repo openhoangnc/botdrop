@@ -1,9 +1,9 @@
-// filebridge page script: MAIN world, document_start.
+// botdrop page script: MAIN world, document_start.
 //
 // Runs in the page's own JS realm, which is why it does the parts that need
 // page objects: replacing the file picker on <input type=file>, building
 // page-realm File/DataTransfer objects (frameworks reject foreign ones), and
-// defining window.filebridge.
+// defining window.botdrop.
 //
 // It cannot use chrome.*. Everything else goes through bridge.js (ISOLATED
 // world) over a private MessageChannel: bridge.js posts one port at
@@ -11,7 +11,7 @@
 // with stopImmediatePropagation, so page scripts never see the port and
 // cannot read or forge channel traffic.
 //
-// Fallback guarantee: until bridge.js says a filebridge server is running
+// Fallback guarantee: until bridge.js says a botdrop server is running
 // (and interception is on), every patch passes straight through to the
 // native picker.
 
@@ -19,7 +19,7 @@
   "use strict";
 
   const VERSION = "0.3.0";
-  const CONNECT = "filebridge:connect";
+  const CONNECT = "botdrop:connect";
 
   // Capture what we call later, before page scripts can replace it.
   const InputProto = HTMLInputElement.prototype;
@@ -199,7 +199,7 @@
     }
   }
 
-  // ---- window.filebridge ---------------------------------------------------
+  // ---- window.botdrop ---------------------------------------------------
   //
   // Usable only once the page presents a token from a daemon started with
   // --automation (unlock). Before that, status() says only that it is locked.
@@ -212,7 +212,7 @@
       if (!port) {
         setTimeout(() => {
           if (port || !calls.delete(id)) return;
-          reject(new Error("filebridge: the extension is not active on this page; reload it"));
+          reject(new Error("botdrop: the extension is not active on this page; reload it"));
         }, 3000);
       }
     });
@@ -222,21 +222,21 @@
     let el = target;
     if (typeof target === "number") {
       el = document.querySelectorAll('input[type="file"]')[target];
-      if (!el) throw new Error(`filebridge: no file input at index ${target}`);
+      if (!el) throw new Error(`botdrop: no file input at index ${target}`);
     } else if (typeof target === "string") {
       el = document.querySelector(target);
-      if (!el) throw new Error(`filebridge: nothing matches ${JSON.stringify(target)}`);
+      if (!el) throw new Error(`botdrop: nothing matches ${JSON.stringify(target)}`);
     }
-    if (!(el instanceof Element)) throw new Error("filebridge: target is not an element");
+    if (!(el instanceof Element)) throw new Error("botdrop: target is not an element");
     return el;
   }
 
   function resolveInput(target) {
     const el = resolveElement(target);
     if (!(el instanceof HTMLInputElement) || el.type !== "file") {
-      throw new Error("filebridge: target is not an <input type=file>");
+      throw new Error("botdrop: target is not an <input type=file>");
     }
-    if (!el.isConnected) throw new Error("filebridge: that input is not in the document");
+    if (!el.isConnected) throw new Error("botdrop: that input is not in the document");
     return el;
   }
 
@@ -245,7 +245,7 @@
   /** Read each distinct path once, in one request. */
   async function readPaths(paths) {
     const unique = [...new Set(paths)];
-    if (!unique.length) throw new Error("filebridge: no paths given");
+    if (!unique.length) throw new Error("botdrop: no paths given");
     const { files } = await rpc("read", { paths: unique });
     const byPath = new Map(files.map((f) => [f.path, f]));
     return (p) => byPath.get(p);
@@ -289,7 +289,7 @@
     async attach(target, paths) {
       const input = resolveInput(target);
       const list = asList(paths);
-      if (list.length > 1 && !input.multiple) throw new Error("filebridge: that input takes one file");
+      if (list.length > 1 && !input.multiple) throw new Error("botdrop: that input takes one file");
       const files = await filesFor(list);
       assign(input, files);
       return { files: files.map((f) => f.name) };
@@ -297,7 +297,7 @@
 
     /** Many inputs, one request: attachMany([[0, 'a.png'], ['#cv', 'cv.pdf']]) */
     async attachMany(pairs) {
-      if (!Array.isArray(pairs)) throw new Error("filebridge: attachMany expects [[target, paths], ...]");
+      if (!Array.isArray(pairs)) throw new Error("botdrop: attachMany expects [[target, paths], ...]");
       const jobs = pairs.map(([target, paths]) => {
         try {
           return { input: resolveInput(target), paths: asList(paths) };
@@ -324,8 +324,8 @@
   };
 
   try {
-    Object.defineProperty(window, "filebridge", { value: Object.freeze(api), enumerable: false });
+    Object.defineProperty(window, "botdrop", { value: Object.freeze(api), enumerable: false });
   } catch {
-    // Something already owns window.filebridge; leave the page alone.
+    // Something already owns window.botdrop; leave the page alone.
   }
 })();

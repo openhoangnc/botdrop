@@ -1,5 +1,5 @@
 // Many daemons can run at once. Each takes the first free port in a fixed
-// range, and the extension (and `filebridge list`) find them by probing that
+// range, and the extension (and `botdrop list`) find them by probing that
 // range for /hello. Keep PORT_FIRST and PORT_COUNT in sync with
 // extension/background.js; backend/test/sync.test.js fails when they drift.
 
@@ -48,10 +48,10 @@ export async function listenInRange(server, port) {
   for (const p of allPorts()) {
     if (await tryListen(server, p)) return p;
   }
-  throw new Error(`ports ${PORT_FIRST}-${PORT_LAST} are all in use; stop a server with \`filebridge stop\``);
+  throw new Error(`ports ${PORT_FIRST}-${PORT_LAST} are all in use; stop a server with \`botdrop stop\``);
 }
 
-/** Every filebridge daemon answering in the range, as /hello describes itself. */
+/** Every botdrop daemon answering in the range, as /hello describes itself. */
 export async function discover({ timeoutMs = 800 } = {}) {
   const found = await Promise.all(allPorts().map((port) => hello(port, timeoutMs)));
   return found.filter(Boolean);
@@ -62,7 +62,7 @@ export async function hello(port, timeoutMs = 800) {
     const res = await fetch(`http://127.0.0.1:${port}/hello`, { signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) return null;
     const body = await res.json();
-    return body?.app === "filebridge" && body.port === port ? body : null;
+    return body?.app === "botdrop" && body.port === port ? body : null;
   } catch {
     return null;
   }

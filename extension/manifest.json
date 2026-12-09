@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "filebridge",
+  "name": "botdrop",
   "version": "0.3.0",
-  "description": "Attach local files to web pages by typing a path, or from a script. Files come from filebridge servers on 127.0.0.1, one per folder.",
+  "description": "Lets AI agents and scripts attach local files of any size to web pages, and replaces file dialogs with a path picker.",
   "minimum_chrome_version": "116",
   "icons": {
     "16": "icons/icon-16.png",
@@ -10,13 +10,36 @@
     "48": "icons/icon-48.png",
     "128": "icons/icon-128.png"
   },
-  "permissions": ["storage"],
-  "host_permissions": ["http://127.0.0.1:*/*"],
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:8765/*",
+    "http://127.0.0.1:8766/*",
+    "http://127.0.0.1:8767/*",
+    "http://127.0.0.1:8768/*",
+    "http://127.0.0.1:8769/*",
+    "http://127.0.0.1:8770/*",
+    "http://127.0.0.1:8771/*",
+    "http://127.0.0.1:8772/*",
+    "http://127.0.0.1:8773/*",
+    "http://127.0.0.1:8774/*",
+    "http://127.0.0.1:8775/*",
+    "http://127.0.0.1:8776/*",
+    "http://127.0.0.1:8777/*",
+    "http://127.0.0.1:8778/*",
+    "http://127.0.0.1:8779/*",
+    "http://127.0.0.1:8780/*",
+    "http://127.0.0.1:8781/*",
+    "http://127.0.0.1:8782/*",
+    "http://127.0.0.1:8783/*",
+    "http://127.0.0.1:8784/*"
+  ],
   "background": {
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "filebridge",
+    "default_title": "botdrop",
     "default_popup": "popup/popup.html",
     "default_icon": {
       "16": "icons/idle-16.png",
@@ -27,14 +50,23 @@
   },
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "js": ["content/page.js"],
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content/page.js"
+      ],
       "run_at": "document_start",
       "world": "MAIN"
     },
     {
-      "matches": ["<all_urls>"],
-      "js": ["content/picker.js", "content/bridge.js"],
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content/picker.js",
+        "content/bridge.js"
+      ],
       "run_at": "document_start"
     }
   ]

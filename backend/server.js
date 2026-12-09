@@ -1,9 +1,9 @@
-// The filebridge daemon's HTTP surface: one folder, one token, loopback only.
+// The botdrop daemon's HTTP surface: one folder, one token, loopback only.
 //
 // Who may talk to it:
 //   - The extension's service worker. Its fetches are authorised by the
 //     extension's host permission for 127.0.0.1, so they need no CORS.
-//   - The `filebridge` CLI (list/stop), which only uses the public /hello.
+//   - The `botdrop` CLI (list/stop), which only uses the public /hello.
 //
 // Who may not:
 //   - Web pages. Their requests carry an http(s) Origin and are refused before
@@ -46,7 +46,7 @@ export class Daemon {
    * @param {string} opts.token digits-only token
    * @param {string} opts.id random id of this daemon instance
    * @param {number} [opts.port] set once listening; the Host check needs it
-   * @param {boolean} [opts.automation] advertise that pages may use window.filebridge
+   * @param {boolean} [opts.automation] advertise that pages may use window.botdrop
    * @param {number} [opts.idleMs] inactivity window before the daemon stops itself
    * @param {string} [opts.home] home directory for "~" (tests override it)
    * @param {(line: string) => void} [opts.log]
@@ -82,7 +82,7 @@ export class Daemon {
   /** The public description served by /hello. Nothing here is secret. */
   hello() {
     return {
-      app: "filebridge",
+      app: "botdrop",
       version: VERSION,
       id: this.id,
       port: this.port,
@@ -110,7 +110,7 @@ export class Daemon {
       }
       const origin = req.headers.origin;
       if (origin !== undefined && !origin.startsWith("chrome-extension://")) {
-        return sendError(res, 403, "web pages cannot use filebridge");
+        return sendError(res, 403, "web pages cannot use botdrop");
       }
 
       const route = ROUTES.get(url.pathname);
@@ -122,7 +122,7 @@ export class Daemon {
         const auth = this.checkAuth(req);
         if (auth === "limited") return sendError(res, 429, "too many wrong tokens, wait a minute");
         if (auth !== "ok") {
-          return sendError(res, 401, "wrong or missing token", { "WWW-Authenticate": 'Bearer realm="filebridge"' });
+          return sendError(res, 401, "wrong or missing token", { "WWW-Authenticate": 'Bearer realm="botdrop"' });
         }
       }
       if (route.activity) this.trackActivity(res);
@@ -260,8 +260,8 @@ async function file(d, req, res, query) {
     "Cache-Control": "no-store",
     // The real name and type, so the page gets the same File a native picker
     // would produce (an unknown extension has type "", not octet-stream).
-    "X-Filebridge-Name": encodeURIComponent(path.basename(abs)),
-    "X-Filebridge-Type": type,
+    "X-Botdrop-Name": encodeURIComponent(path.basename(abs)),
+    "X-Botdrop-Type": type,
   });
   try {
     await pipeline(handle.createReadStream(), res);

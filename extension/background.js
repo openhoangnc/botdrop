@@ -1,14 +1,14 @@
-// filebridge service worker: the only part of the extension that talks to
-// filebridge daemons.
+// botdrop service worker: the only part of the extension that talks to
+// botdrop daemons.
 //
 //   discovery  Daemons sit on the first free port in PORT_FIRST..+PORT_COUNT.
 //              Each scan probes the whole range for the public /hello.
 //   tokens     A keyring in chrome.storage.session (memory only, unreadable by
 //              content scripts) maps daemon id -> token. Tokens come from the
-//              popup or from window.filebridge.unlock(); they never pass
+//              popup or from window.botdrop.unlock(); they never pass
 //              through a web page's DOM.
 //   picker     Routes a typed path to the unlocked daemon that serves it.
-//   pages      window.filebridge calls arrive from the content script with
+//   pages      window.botdrop calls arrive from the content script with
 //              the token that page presented, and go to the daemon it opened.
 //   bytes      Files stream over a runtime Port in base64 chunks with
 //              acknowledgements, so size is not bounded by one message.
@@ -77,7 +77,7 @@ async function probe(port) {
     const res = await fetch(`${origin(port)}/hello`, { cache: "no-store", signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
     if (!res.ok) return null;
     const hello = await res.json();
-    return hello?.app === "filebridge" && hello.port === port ? hello : null;
+    return hello?.app === "botdrop" && hello.port === port ? hello : null;
   } catch {
     return null;
   }
@@ -168,9 +168,9 @@ async function checkToken(port, token) {
  */
 async function serverForToken(raw, { forPage = false } = {}) {
   const token = digits(raw);
-  if (token.length < 4 || token.length > 12) throw new Error("that is not a filebridge token (4-12 digits, like 123-456)");
+  if (token.length < 4 || token.length > 12) throw new Error("that is not a botdrop token (4-12 digits, like 123-456)");
   const servers = await listServers(true);
-  if (!servers.length) throw new Error("no filebridge server is running");
+  if (!servers.length) throw new Error("no botdrop server is running");
 
   const keys = await readKeys();
   const heldFor = (s) => keys.find((k) => k.id === s.id);
@@ -200,7 +200,7 @@ async function serverForToken(raw, { forPage = false } = {}) {
   }
   if (limited) throw new Error("too many wrong tokens; wait a minute and try again");
   if (!candidates.length) throw new Error("every running server is already unlocked");
-  throw new Error("no running filebridge server accepted that token");
+  throw new Error("no running botdrop server accepted that token");
 }
 
 // ---------------------------------------------------------------------------
@@ -233,7 +233,7 @@ function explain(status, path, server, body = {}) {
     case 429:
       return "too many wrong tokens; wait a minute and try again";
     default:
-      return `the filebridge server failed (HTTP ${status})`;
+      return `the botdrop server failed (HTTP ${status})`;
   }
 }
 
@@ -373,7 +373,7 @@ async function streamFiles(flow, { files, token }) {
     } else {
       server = servers.find((s) => s.id === id);
       auth = keys.find((k) => k.id === id)?.token;
-      if (!server || !auth) throw new Error("that folder's server stopped or is locked; check the filebridge popup");
+      if (!server || !auth) throw new Error("that folder's server stopped or is locked; check the botdrop popup");
     }
 
     const res = await fetch(`${origin(server.port)}/file?${new URLSearchParams({ path })}`, {
@@ -388,8 +388,8 @@ async function streamFiles(flow, { files, token }) {
       type: "file",
       index,
       path,
-      name: decodeURIComponent(res.headers.get("X-Filebridge-Name") ?? "") || path.split("/").pop(),
-      mime: res.headers.get("X-Filebridge-Type") ?? "",
+      name: decodeURIComponent(res.headers.get("X-Botdrop-Name") ?? "") || path.split("/").pop(),
+      mime: res.headers.get("X-Botdrop-Type") ?? "",
       size: Number(res.headers.get("Content-Length")) || 0,
       lastModified: Date.parse(res.headers.get("Last-Modified") ?? "") || Date.now(),
     });
@@ -449,8 +449,8 @@ function updateAction(servers) {
   chrome.action.setBadgeBackgroundColor({ color: locked ? "#F5C400" : "#1F2833" });
   chrome.action.setBadgeTextColor?.({ color: locked ? "#1F2833" : "#FFFFFF" });
   const title = !n
-    ? "filebridge: no folder is being served"
-    : `filebridge: ${n} folder${n === 1 ? "" : "s"} served${locked ? `, ${locked} locked` : ""}`;
+    ? "botdrop: no folder is being served"
+    : `botdrop: ${n} folder${n === 1 ? "" : "s"} served${locked ? `, ${locked} locked` : ""}`;
   chrome.action.setTitle({ title });
 }
 
@@ -496,7 +496,7 @@ const HANDLERS = {
     return {};
   },
 
-  // Content scripts, on behalf of a page using window.filebridge.
+  // Content scripts, on behalf of a page using window.botdrop.
   async pageUnlock({ token }, sender) {
     if (!fromTab(sender)) throw new Error("not allowed");
     return { server: describeServer(await serverForToken(token, { forPage: true })) };

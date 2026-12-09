@@ -1,7 +1,7 @@
 // Every daemon ends itself; nothing else needs to clean up after it. It stops:
 //   - after `idleMs` with no file activity (always on; see Daemon.isIdle),
 //   - when the process that started it exits (opt-in, --exit-with-parent),
-//   - on SIGINT, SIGTERM or SIGHUP (Ctrl-C, `filebridge stop`, closed terminal),
+//   - on SIGINT, SIGTERM or SIGHUP (Ctrl-C, `botdrop stop`, closed terminal),
 //   - when the extension's Stop button calls POST /shutdown (wired in cli.js).
 //
 // Starting a new daemon never stops another one: each serves its own folder
