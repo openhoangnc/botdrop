@@ -110,6 +110,20 @@ const config = await filebridge.readJSON("data/locales.json") // past a strict C
 Each call resolves after the page has received the files, so the page's
 framework has already seen the change when `await` returns.
 
+## For AI agents
+
+[`skills/filebridge/SKILL.md`](skills/filebridge/SKILL.md) is a step-by-step
+guide for an agent driving Chrome: when to use filebridge instead of
+`file_upload`, how to start a server and unlock a page, the API, and what each
+error means. It uses the Agent Skills format, so Claude Code can load it as a
+skill:
+
+```bash
+ln -s "$PWD/skills/filebridge" ~/.claude/skills/filebridge
+```
+
+Other agents can read the same file as plain Markdown.
+
 ## Security model
 
 - Servers listen on `127.0.0.1` only and reject any `Host` header other than

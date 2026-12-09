@@ -23,6 +23,8 @@ files are a first-class case here.
   - `popup/`: the toolbar popup
 - `scripts/`: `e2e.mjs` (headless Chrome over CDP), `icons.mjs`, `lib/chrome.mjs`.
 - `testpage/`: manual and e2e harness page with fixtures.
+- `skills/filebridge/SKILL.md`: usage guide for agents. Update it when the CLI flags,
+  the `window.filebridge` API or its error messages change.
 
 ## Commands
 
