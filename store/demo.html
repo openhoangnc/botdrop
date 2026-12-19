@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>New release</title>
+<style>
+  :root { color-scheme: light; --ink: #1d2433; --muted: #667085; --line: #e4e7ec; --accent: #4f46e5; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, sans-serif; color: var(--ink); background: #f5f6f8; }
+  header { display: flex; align-items: center; gap: 12px; padding: 14px 32px; background: #fff; border-bottom: 1px solid var(--line); }
+  header .logo { width: 26px; height: 26px; border-radius: 7px; background: var(--accent); }
+  header b { font-size: 16px; }
+  header nav { margin-left: 28px; display: flex; gap: 22px; color: var(--muted); font-size: 14px; }
+  main { max-width: 860px; margin: 18px auto; background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 22px 32px; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  .sub { margin: 0 0 22px; color: var(--muted); }
+  label { display: block; font-weight: 600; font-size: 14px; margin: 12px 0 6px; }
+  input[type=text] { width: 100%; font: inherit; padding: 9px 12px; border: 1px solid #d0d5dd; border-radius: 8px; }
+  .row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .slot { border: 1px dashed #c4c9d2; border-radius: 10px; padding: 12px; min-height: 78px; font-size: 13px; color: var(--muted); }
+  .slot { min-width: 0; }
+  .slot input { width: 100%; font-size: 13px; }
+  .video input { font-size: 13px; }
+  .got { display: block; margin-top: 8px; color: #067647; font-weight: 600; word-break: break-all; }
+  .video { border: 1px dashed #c4c9d2; border-radius: 10px; padding: 14px; }
+  .zone { border: 2px dashed #c4c9d2; border-radius: 10px; padding: 16px; text-align: center; color: var(--muted); }
+  .zone.got-files { border-color: #12b76a; color: #067647; font-weight: 600; }
+  footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px; }
+  button { font: 600 14px system-ui; padding: 9px 16px; border-radius: 8px; border: 1px solid #d0d5dd; background: #fff; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+</style>
+</head>
+<body>
+  <header><span class="logo"></span><b>Shipyard</b><nav><span>Releases</span><span>Assets</span><span>Settings</span></nav></header>
+  <main>
+    <h1>New release</h1>
+    <p class="sub">Shipyard 2.4: offline mode</p>
+    <label>Launch video</label>
+    <div class="video"><input type="file" id="video" accept="video/*"><span class="got"></span></div>
+    <label>Screenshots</label>
+    <div class="row">
+      <div class="slot"><input type="file" accept="image/*"><span class="got"></span></div>
+      <div class="slot"><input type="file" accept="image/*"><span class="got"></span></div>
+      <div class="slot"><input type="file" accept="image/*"><span class="got"></span></div>
+      <div class="slot"><input type="file" accept="image/*"><span class="got"></span></div>
+    </div>
+    <label>Cover image</label>
+    <div class="zone" id="zone">Drop an image here</div>
+      </main>
+<script>
+  const size = (n) => n > 1e6 ? (n / 1048576).toFixed(0) + " MB" : (n / 1024).toFixed(0) + " KB";
+  for (const input of document.querySelectorAll("input[type=file]")) {
+    input.addEventListener("change", () => {
+      input.nextElementSibling.textContent = [...input.files].map((f) => `✓ ${f.name} (${size(f.size)})`).join(", ");
+    });
+  }
+  const zone = document.getElementById("zone");
+  zone.addEventListener("dragover", (e) => e.preventDefault());
+  zone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    const f = e.dataTransfer.files[0];
+    zone.textContent = `✓ ${f.name} (${size(f.size)})`;
+    zone.classList.add("got-files");
+  });
+</script>
+</body>
+</html>
