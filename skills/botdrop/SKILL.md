@@ -1,6 +1,6 @@
 ---
 name: botdrop
-description: Put local files into a web page from a browser-automation session. Covers file inputs (including hidden, multiple and many-slot forms), dropzones, and reading local data into a page past a strict CSP. Use when an agent driving Chrome needs to upload or attach a file, especially one over 50 MB (the limit of Claude in Chrome's file_upload), many files at once, or a file into a dropzone with no input.
+description: Put local files into a web page from a browser-automation session. Covers file inputs (including hidden, multiple and many-slot forms), dropzones, and reading local data into a page past a strict CSP. Use when an agent driving Chrome needs to upload or attach a file, especially when the files total over 10 MB (Claude in Chrome's file_upload takes about 10 MB per call, all files in the call counted together), many files at once, or a file into a dropzone with no input.
 ---
 
 # botdrop for agents
@@ -19,8 +19,8 @@ A 120 MB file takes about a second.
 
 | Situation | Use |
 |---|---|
-| One small file (under 50 MB) into a visible input, with Claude in Chrome available | `file_upload` is enough |
-| A file over 50 MB | botdrop |
+| Small files totalling under 10 MB into a visible input, with Claude in Chrome available | `file_upload` is enough (its cap, about 10 MB, is the total of all files in one call) |
+| A file over 10 MB, or files that together pass 10 MB | botdrop |
 | Many inputs at once (a row of upload slots) | botdrop `attachMany`, one call |
 | A dropzone with no `<input type=file>` | botdrop `drop` |
 | Bulk local data into a page whose CSP blocks eval or pasting | botdrop `readJSON` / `read` |

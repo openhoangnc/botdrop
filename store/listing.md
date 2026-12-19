@@ -21,7 +21,7 @@ For AI agents and scripts
 • Attach files to any file input, including hidden and multiple-file inputs, with one call: window.botdrop.attach("#upload", "video.mp4")
 • Fill many upload slots at once, drop files onto dropzones, or read local JSON into a page
 • Works inside iframes, cross-origin ones included: window.botdrop.frame("#widget").attach(0, "cv.pdf")
-• No 50 MB cap: files stream in 4 MB chunks, so a large video uploads the same way a small text file does
+• No size cap: files stream in 4 MB chunks, so a large video uploads the same way a small text file does
 • Works with Claude in Chrome, Playwright, Puppeteer, or any tool that runs JavaScript in a page
 
 For people

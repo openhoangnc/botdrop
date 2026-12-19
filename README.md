@@ -9,15 +9,15 @@
 Let AI browser agents and scripts attach local files to web pages, at any
 size, without the OS file dialog.
 
-I built botdrop because the Claude in Chrome extension cannot upload a file
-larger than 50 MB.
+I built botdrop because the Claude in Chrome extension cannot upload more than
+about 10 MB of files in one call.
 
 botdrop is a small Node server that serves one folder on `127.0.0.1`, plus a
 Chrome extension. Page scripts get a `window.botdrop` API: `attach`,
 `attachMany`, `drop`, `read`. People get a path picker in place of the file
-dialog. Claude in Chrome's `file_upload` stops at 50 MB per file; botdrop
-streams files in 4 MB chunks, so a 120 MB video uploads the same way a 2 KB
-text file does.
+dialog. Claude in Chrome's `file_upload` stops at about 10 MB per call, all
+files in the call counted together; botdrop streams files in 4 MB chunks,
+so a 120 MB video uploads the same way a 2 KB text file does.
 
 ```
  terminal                         Chrome
@@ -123,7 +123,7 @@ array, absolute, `~/…`, or relative to the root.
 const { entries } = await botdrop.list("shots/en", { glob: "*.png" })
 await botdrop.attachMany(entries.map((e, i) => [i, `shots/en/${e.name}`]))
 
-await botdrop.attach("#video", "renders/final.mp4")        // no 50 MB cap
+await botdrop.attach("#video", "renders/final.mp4")        // no size cap
 const config = await botdrop.readJSON("data/locales.json") // past a strict CSP
 ```
 

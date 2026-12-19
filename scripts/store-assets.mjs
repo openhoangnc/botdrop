@@ -126,7 +126,7 @@ try {
         <p>Click any file input. The picker shows which served folder the file is in.</p></div>
       <img class="shot" src="raw/picker.png" style="position:absolute;left:80px;top:180px;width:1120px">`,
     "2-agent": `<div style="padding:44px 80px 0"><h1>AI agents fill a whole form in one call</h1>
-        <p>Video, screenshots and a dropzone. No 50 MB cap: files stream in chunks.</p></div>
+        <p>Video, screenshots and a dropzone. No size cap: files stream in chunks.</p></div>
       <img class="shot" src="raw/agent.png" style="position:absolute;left:80px;top:180px;width:760px">
       <div class="code" style="position:absolute;left:868px;top:290px;font-size:14px;padding:18px 20px"><span class="k">await</span> botdrop.<span class="f">attachMany</span>([
   [<span class="s">"#video"</span>, <span class="s">"teaser.mp4"</span>],

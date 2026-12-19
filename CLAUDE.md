@@ -2,8 +2,8 @@
 
 A Node server serves one folder on 127.0.0.1. A Chrome MV3 extension replaces
 file dialogs with a path picker and exposes `window.botdrop` to pages. It
-exists because Claude in Chrome's `file_upload` caps files at 50 MB; large
-files are a first-class case here.
+exists because Claude in Chrome's `file_upload` caps one call at about 10 MB,
+all files in the call counted together; large files are a first-class case here.
 
 ## Layout
 

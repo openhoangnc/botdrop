@@ -18,7 +18,7 @@ const repo = fileURLToPath(new URL("..", import.meta.url));
 const args = process.argv.slice(2);
 const headed = args.includes("--headed");
 const out = args.includes("--out") ? path.resolve(args[args.indexOf("--out") + 1]) : path.join(os.tmpdir(), "botdrop-e2e");
-const BIG_MB = 120; // past the old ~64 MB message ceiling and Claude's 50 MB upload limit
+const BIG_MB = 120; // past the old ~64 MB message ceiling and Claude in Chrome's ~10 MB per-call upload cap
 fs.mkdirSync(out, { recursive: true });
 
 const cleanups = [];
