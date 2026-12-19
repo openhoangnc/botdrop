@@ -34,7 +34,7 @@ import { mimeType } from "./mime.js";
 import { PathError, resolveWithin } from "./paths.js";
 import { normalizeToken, tokensEqual } from "./tokens.js";
 
-export const VERSION = "0.3.0";
+export const VERSION = "0.4.0";
 
 const MAX_LIST_ENTRIES = 2000;
 const WRONG_TOKENS_PER_MINUTE = 10;

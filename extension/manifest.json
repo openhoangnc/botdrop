@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "botdrop",
-  "version": "0.3.0",
+  "name": "botdrop: Upload Large Files for Claude and AI Agents",
+  "version": "0.4.0",
   "description": "Lets AI agents and scripts attach local files of any size to web pages, and replaces file dialogs with a path picker.",
   "minimum_chrome_version": "116",
   "icons": {
@@ -57,6 +57,8 @@
         "content/page.js"
       ],
       "run_at": "document_start",
+      "all_frames": true,
+      "match_origin_as_fallback": true,
       "world": "MAIN"
     },
     {
@@ -67,7 +69,9 @@
         "content/picker.js",
         "content/bridge.js"
       ],
-      "run_at": "document_start"
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_origin_as_fallback": true
     }
   ]
 }

@@ -1,6 +1,6 @@
 {
   "name": "botdrop",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Let AI browser agents and scripts attach local files of any size to web pages: a Chrome extension plus small local servers, one per folder.",
   "keywords": [
     "ai-agent",
@@ -37,7 +37,8 @@
     "test": "node --test \"backend/test/*.test.js\"",
     "e2e": "node scripts/e2e.mjs",
     "icons": "node scripts/icons.mjs",
-    "pack:extension": "node scripts/pack-extension.mjs"
+    "pack:extension": "node scripts/pack-extension.mjs",
+    "store:assets": "node scripts/store-assets.mjs"
   },
   "engines": {
     "node": ">=20.11"

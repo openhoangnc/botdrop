@@ -18,7 +18,7 @@
 (() => {
   "use strict";
 
-  const VERSION = "0.3.0";
+  const VERSION = "0.4.0";
   const CONNECT = "botdrop:connect";
 
   // Capture what we call later, before page scripts can replace it.
@@ -64,6 +64,7 @@
   const opens = new Map(); // openId -> input waiting for files
   let openSeq = 0;
   let bypass = null; // input whose next click must reach the native picker
+  let nativeNext = null; // input the user sent to the system dialog, which could not open it
   let pointerTarget = null;
   let dropTarget = null;
 
@@ -79,8 +80,15 @@
       input.type === "file" &&
       !input.disabled &&
       !input.webkitdirectory &&
-      userActive()
+      userActive() &&
+      !takeNativeNext(input)
     );
+  }
+
+  function takeNativeNext(input) {
+    if (input !== nativeNext) return false;
+    nativeNext = null;
+    return true;
   }
 
   function openPicker(input) {
@@ -109,17 +117,26 @@
     openPicker(target);
   }, true);
 
-  call(addListener, document, "mousemove", (e) => (pointerTarget = e.composedPath()[0]), true);
+  const track = (e) => (pointerTarget = e.composedPath()[0]);
+  call(addListener, document, "mousemove", track, true);
+  call(addListener, document, "mouseover", track, true);
+  call(addListener, document, "mouseout", (e) => e.relatedTarget || (pointerTarget = null), true);
 
   // Ctrl/Cmd+Shift+F: drop files onto whatever is under the pointer, for sites
-  // with a dropzone and no file input.
+  // with a dropzone and no file input. The key goes to the focused frame, which
+  // may not be the one under the pointer, so bridge.js asks the top frame to
+  // find it and that frame gets "dropHere".
   call(addListener, window, "keydown", (e) => {
     if (!intercept || !e.isTrusted || !e.shiftKey || !(e.ctrlKey || e.metaKey) || e.code !== "KeyF") return;
     e.preventDefault();
     call(stopImmediate, e);
+    send({ kind: "dropKey" });
+  }, true);
+
+  function dropHere() {
     dropTarget = pointerTarget?.isConnected ? pointerTarget : document.elementFromPoint(innerWidth / 2, innerHeight / 2);
     send({ kind: "open", mode: "drop", multiple: true, accept: "" });
-  }, true);
+  }
 
   function openNative(input) {
     bypass = input;
@@ -127,7 +144,9 @@
       if (nativeShowPicker) call(nativeShowPicker, input);
       else call(nativeClick, input);
     } catch {
-      // No user activation left; the user can click the input again.
+      // No user activation here (the picker ran in the top frame, and a click
+      // there does not activate a cross-origin frame). Let the next click through.
+      nativeNext = input;
     } finally {
       bypass = null;
     }
@@ -190,6 +209,12 @@
         if (dropTarget?.isConnected) drop(dropTarget, toFiles(msg.files));
         dropTarget = null;
         break;
+      case "dropHere":
+        dropHere();
+        break;
+      case "frameOp":
+        runFrameOp(msg);
+        break;
       case "result": {
         const pending = calls.get(msg.id);
         calls.delete(msg.id);
@@ -227,6 +252,9 @@
       el = document.querySelector(target);
       if (!el) throw new Error(`botdrop: nothing matches ${JSON.stringify(target)}`);
     }
+    if (el?.ownerDocument && el.ownerDocument !== document) {
+      throw new Error("botdrop: that element is inside a frame; use botdrop.frame(iframe).attach(...)");
+    }
     if (!(el instanceof Element)) throw new Error("botdrop: target is not an element");
     return el;
   }
@@ -242,18 +270,105 @@
 
   const asList = (paths) => (Array.isArray(paths) ? paths : [paths]).map(String);
 
-  /** Read each distinct path once, in one request. */
-  async function readPaths(paths) {
+  /**
+   * Read each distinct path once, in one request. `grant` is set when the top
+   * frame sent this frame the work (botdrop.frame): the read then uses the
+   * token bridge.js holds for that one operation, not this page's own unlock.
+   */
+  async function readPaths(paths, grant) {
     const unique = [...new Set(paths)];
     if (!unique.length) throw new Error("botdrop: no paths given");
-    const { files } = await rpc("read", { paths: unique });
+    const { files } = await rpc("read", grant ? { paths: unique, grant } : { paths: unique });
     const byPath = new Map(files.map((f) => [f.path, f]));
     return (p) => byPath.get(p);
   }
 
-  async function filesFor(paths) {
-    const get = await readPaths(paths);
+  async function filesFor(paths, grant) {
+    const get = await readPaths(paths, grant);
     return toFiles(paths.map(get));
+  }
+
+  // The operations that put files into this document, shared by the page's own
+  // calls and by work the top frame routes here.
+  const ops = {
+    async attach({ target, paths }, grant) {
+      const input = resolveInput(target);
+      const list = asList(paths);
+      if (list.length > 1 && !input.multiple) throw new Error("botdrop: that input takes one file");
+      const files = await filesFor(list, grant);
+      assign(input, files);
+      return { files: files.map((f) => f.name) };
+    },
+
+    async attachMany({ pairs }, grant) {
+      if (!Array.isArray(pairs)) throw new Error("botdrop: attachMany expects [[target, paths], ...]");
+      const jobs = pairs.map(([target, paths]) => {
+        try {
+          return { input: resolveInput(target), paths: asList(paths) };
+        } catch (err) {
+          return { error: err.message };
+        }
+      });
+      const get = await readPaths(jobs.flatMap((j) => j.paths ?? []), grant);
+      return jobs.map((job) => {
+        if (job.error) return { ok: false, error: job.error };
+        const files = toFiles(job.paths.map(get));
+        assign(job.input, files);
+        return { ok: true, files: files.map((f) => f.name) };
+      });
+    },
+
+    async drop({ target, paths }, grant) {
+      const el = resolveElement(target);
+      const files = await filesFor(asList(paths), grant);
+      drop(el, files);
+      return { files: files.map((f) => f.name) };
+    },
+  };
+
+  async function runFrameOp({ id, op, args }) {
+    try {
+      if (!Object.hasOwn(ops, op)) throw new Error(`botdrop: unknown operation ${op}`);
+      send({ kind: "opDone", id, ok: true, value: await ops[op](args, id) });
+    } catch (err) {
+      send({ kind: "opDone", id, ok: false, error: err.message });
+    }
+  }
+
+  // Elements cannot cross to bridge.js or to another frame, so an element
+  // target is named by a one-off attribute while the call runs.
+  function nameTarget(target, marks) {
+    if (typeof target === "number" || typeof target === "string") return target;
+    if (!(target?.ownerDocument && typeof target.setAttribute === "function")) {
+      throw new Error("botdrop: a target is a selector, an element or an index");
+    }
+    const mark = `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+    target.setAttribute("data-botdrop-ref", mark);
+    marks.push(target);
+    return `[data-botdrop-ref="${mark}"]`;
+  }
+
+  /** The same calls, run inside a frame of this page with this page's unlock. */
+  function frameApi(chain) {
+    const run = async (op, build) => {
+      const marks = [];
+      try {
+        const frames = chain.map((f) => nameTarget(f, marks));
+        return await rpc("frameOp", { frames, op, args: build((t) => nameTarget(t, marks)) });
+      } finally {
+        for (const el of marks) el.removeAttribute("data-botdrop-ref");
+      }
+    };
+    return Object.freeze({
+      attach: (target, paths) => run("attach", (name) => ({ target: name(target), paths: asList(paths) })),
+      attachMany: (pairs) =>
+        run("attachMany", (name) => {
+          if (!Array.isArray(pairs)) throw new Error("botdrop: attachMany expects [[target, paths], ...]");
+          return { pairs: pairs.map(([target, paths]) => [name(target), asList(paths)]) };
+        }),
+      drop: (target, paths) => run("drop", (name) => ({ target: name(target), paths: asList(paths) })),
+      frame: (target) => frameApi([...chain, target]),
+    });
   }
 
   const api = {
@@ -286,41 +401,21 @@
     },
 
     /** Put file(s) into one <input type=file>. target: selector, element or index. */
-    async attach(target, paths) {
-      const input = resolveInput(target);
-      const list = asList(paths);
-      if (list.length > 1 && !input.multiple) throw new Error("botdrop: that input takes one file");
-      const files = await filesFor(list);
-      assign(input, files);
-      return { files: files.map((f) => f.name) };
-    },
+    attach: (target, paths) => ops.attach({ target, paths }),
 
     /** Many inputs, one request: attachMany([[0, 'a.png'], ['#cv', 'cv.pdf']]) */
-    async attachMany(pairs) {
-      if (!Array.isArray(pairs)) throw new Error("botdrop: attachMany expects [[target, paths], ...]");
-      const jobs = pairs.map(([target, paths]) => {
-        try {
-          return { input: resolveInput(target), paths: asList(paths) };
-        } catch (err) {
-          return { error: err.message };
-        }
-      });
-      const get = await readPaths(jobs.flatMap((j) => j.paths ?? []));
-      return jobs.map((job) => {
-        if (job.error) return { ok: false, error: job.error };
-        const files = toFiles(job.paths.map(get));
-        assign(job.input, files);
-        return { ok: true, files: files.map((f) => f.name) };
-      });
-    },
+    attachMany: (pairs) => ops.attachMany({ pairs }),
 
     /** Synthesize a drag-and-drop of file(s) onto any element. */
-    async drop(target, paths) {
-      const el = resolveElement(target);
-      const files = await filesFor(asList(paths));
-      drop(el, files);
-      return { files: files.map((f) => f.name) };
-    },
+    drop: (target, paths) => ops.drop({ target, paths }),
+
+    /**
+     * attach/attachMany/drop inside an iframe, cross-origin ones included, with
+     * this page's unlock: botdrop.frame('#upload').attach(0, 'a.pdf').
+     * frame: selector, element, or index among iframe/frame elements. Chain
+     * .frame() for nested frames. The frame's own scripts get no access.
+     */
+    frame: (target) => frameApi([target]),
   };
 
   try {

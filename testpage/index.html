@@ -27,6 +27,8 @@
         background: rgba(128,128,128,.12); padding: 10px 12px; border-radius: 8px;
         font-size: 11.5px; overflow-x: auto; white-space: pre-wrap; word-break: break-word;
       }
+      .frames { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+      .frames iframe { width: 100%; height: 150px; border: 1px solid rgba(128,128,128,.45); border-radius: 8px; }
       code { font-size: 12px; background: rgba(128,128,128,.15); padding: 1px 5px; border-radius: 4px; }
     </style>
   </head>
@@ -53,6 +55,14 @@
       <legend>Dropzone (no file input)</legend>
       <div id="zone">Drop files here — or <code>window.botdrop.drop('#zone', paths)</code></div>
       <span class="got" id="got-zone"></span>
+    </fieldset>
+
+    <fieldset>
+      <legend>Iframes: same origin, then another origin</legend>
+      <div class="frames">
+        <iframe id="same" title="Same-origin frame"></iframe>
+        <iframe id="cross" title="Cross-origin frame"></iframe>
+      </div>
     </fieldset>
 
     <fieldset>
@@ -104,6 +114,21 @@
         const text = describe(e.dataTransfer.files);
         document.getElementById("got-zone").textContent = text;
         say("drop on #zone: " + text);
+      });
+
+      // Two copies of frame.html: one from this origin, one from another
+      // (localhost <-> 127.0.0.1 on the same port is a different origin).
+      const other = location.hostname === "localhost" ? "127.0.0.1" : "localhost";
+      document.getElementById("same").src = "frame.html?name=same";
+      document.getElementById("cross").src = `${location.protocol}//${other}:${location.port}/frame.html?name=cross`;
+      window.frameEvents = [];
+      window.framePoints = {};
+      window.addEventListener("message", (e) => {
+        if (!e.data?.botdropTest) return;
+        if (e.data.event === "points") return void (framePoints[e.data.frame] = e.data.rects);
+        frameEvents.push(e.data);
+        if (e.data.event !== "ready") say(`${e.data.event} in ${e.data.frame} frame #${e.data.id}: ${e.data.files.join(", ")}`);
+        else say(`${e.data.frame} frame loaded, botdrop ${e.data.botdrop ? "present" : "ABSENT"}`);
       });
 
       // Report whether the API showed up, so a failed extension load is obvious

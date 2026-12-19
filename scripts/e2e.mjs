@@ -151,6 +151,41 @@ try {
     assert.match(err, /outside the served folder/);
   });
 
+  // --- iframes: window.botdrop.frame -----------------------------------------
+  const framesReady = (p) =>
+    until(() => p.eval("frameEvents.filter(e => e.event === 'ready' && e.botdrop).length === 2"), 8000, "both frames with botdrop");
+  const frameEvent = (p, test, what) => until(() => p.eval(`frameEvents.find(${test}) ?? null`), 5000, what);
+
+  await step("botdrop.frame attaches into a same-origin and a cross-origin iframe", async () => {
+    await framesReady(page);
+    assert.deepEqual(await page.eval("botdrop.frame('#same').attach('#frame-file', 'notes.txt')"), { files: ["notes.txt"] });
+    const many = await page.eval(
+      "botdrop.frame(document.getElementById('cross')).attachMany([[0, 'shot-0.png'], ['#frame-multi', ['shot-1.png', 'shot-2.png']], ['#nope', 'notes.txt']])",
+    );
+    assert.deepEqual(many.map((r) => r.ok), [true, true, false], JSON.stringify(many));
+    assert.match(many[2].error, /nothing matches/);
+    await frameEvent(page, "e => e.frame === 'same' && e.id === 'frame-file' && /^notes\\.txt:/.test(e.files[0])", "same-origin change");
+    const multi = await frameEvent(page, "e => e.frame === 'cross' && e.id === 'frame-multi'", "cross-origin change");
+    assert.deepEqual(multi.files.map((f) => f.split(":")[0]), ["shot-1.png", "shot-2.png"]);
+    assert.equal(await page.eval("document.querySelector('[data-botdrop-ref]')"), null, "element marks are removed");
+  });
+
+  await step("botdrop.frame drops onto a dropzone in a cross-origin iframe", async () => {
+    await page.eval("botdrop.frame(1).drop('#frame-zone', ['notes.txt', 'nested/deep.txt'])");
+    const ev = await frameEvent(page, "e => e.frame === 'cross' && e.event === 'drop'", "drop in frame");
+    assert.deepEqual(ev.files.map((f) => f.split(":")[0]), ["notes.txt", "deep.txt"]);
+  });
+
+  await step("a frame does not share the page's unlock, and frame errors say what is wrong", async () => {
+    assert.equal((await page.eval("document.getElementById('same').contentWindow.botdrop.status()")).unlocked, false);
+    const err = (expr) => page.eval(`(${expr}).then(() => 'no error', e => e.message)`);
+    assert.match(await err("botdrop.attach(document.getElementById('same').contentDocument.querySelector('#frame-file'), 'notes.txt')"), /inside a frame/);
+    assert.match(await err("botdrop.frame('#zone').attach(0, 'notes.txt')"), /not an <iframe>/);
+    assert.match(await err("botdrop.frame(5).attach(0, 'notes.txt')"), /no frame at index 5/);
+    assert.match(await err("botdrop.frame('#cross').attach('#frame-file', ['notes.txt', 'shot-0.png'])"), /takes one file/);
+    assert.match(await err("botdrop.frame('#cross').attach(0, '/etc/hosts')"), /outside the served folder/);
+  });
+
   const page2 = await browser.newPage(PAGE);
   await until(() => page2.eval("window.botdrop?.version"), 8000, "window.botdrop on tab 2");
 
@@ -234,6 +269,58 @@ try {
     await page.screenshot(path.join(out, "picker-multiple.png"));
     await page.press("Enter", "Enter", 13); // empty field: attach the list
     await until(async () => (await page.eval("report().find(r => r.id === 'multi').files.length")) === 2, 5000, "two files");
+  });
+
+  // A point inside an element of one of the test page's iframes, in top-page coordinates.
+  async function framePoint(name, id) {
+    const n = JSON.stringify(name);
+    await fp.eval(`delete framePoints[${n}]; document.getElementById(${n}).contentWindow.postMessage({ botdropTestPoints: true }, "*")`);
+    const inner = await until(() => fp.eval(`framePoints[${n}]?.[${JSON.stringify(id)}] ?? null`), 3000, `${name} frame positions`);
+    const box = await fp.eval(`(() => { const f = document.getElementById(${n}); const r = f.getBoundingClientRect(); return { x: r.x + f.clientLeft, y: r.y + f.clientTop }; })()`);
+    return { x: box.x + inner.x, y: box.y + inner.y };
+  }
+  const pickerInTop = () => fp.eval("document.querySelector('botdrop-picker') !== null");
+
+  // Headless Chrome routes mouse input into a cross-origin (out-of-process)
+  // iframe only in a tab without an emulated device scale that has its frame
+  // targets attached before it loads, so these steps get a tab of their own.
+  const fp = await browser.newPage();
+  await fp.send("Emulation.clearDeviceMetricsOverride");
+  await fp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+
+  await step("a click in a cross-origin iframe opens the picker over the whole page", async () => {
+    await fp.goto(PAGE);
+    await framesReady(fp);
+    await fp.eval("document.getElementById('cross').scrollIntoView({ block: 'center' })");
+    await sleep(600);
+    const at = await framePoint("cross", "frame-file");
+    await fp.click(at.x, at.y);
+    await until(pickerInTop, 5000, "picker in the top frame");
+    assert.match((await fp.shadowText("botdrop-picker", ".from")) ?? "", /http:\/\/localhost:8931/);
+    await fp.type(path.join(fixtures, "shot-5.png"));
+    await until(async () => /shot-5\.png/.test((await fp.shadowText("botdrop-picker", ".status")) ?? ""), 5000, "found");
+    await fp.screenshot(path.join(out, "picker-iframe.png"));
+    await fp.press("Enter", "Enter", 13);
+    await frameEvent(fp, "e => e.frame === 'cross' && e.id === 'frame-file' && e.files[0]?.startsWith('shot-5.png')", "attached in frame");
+    assert.equal(await pickerInTop(), false, "picker closed");
+  });
+
+  await step("the drop shortcut reaches the dropzone under the pointer inside an iframe", async () => {
+    const zone = await framePoint("cross", "frame-zone");
+    await fp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 5 });
+    await fp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: zone.x, y: zone.y });
+    await sleep(100);
+    for (const type of ["keyDown", "keyUp"]) {
+      await fp.send("Input.dispatchKeyEvent", { type, key: "F", code: "KeyF", windowsVirtualKeyCode: 70, modifiers: 2 | 8 });
+    }
+    await until(pickerInTop, 5000, "drop picker in the top frame");
+    await fp.type(path.join(fixtures, "notes.txt"));
+    await until(async () => /notes\.txt/.test((await fp.shadowText("botdrop-picker", ".status")) ?? ""), 5000, "found");
+    await fp.press("Enter", "Enter", 13); // adds to the list
+    await sleep(100);
+    await fp.press("Enter", "Enter", 13); // drops the list
+    const ev = await frameEvent(fp, "e => e.frame === 'cross' && e.event === 'drop'", "drop in frame");
+    assert.deepEqual(ev.files.map((f) => f.split(":")[0]), ["notes.txt"]);
   });
 
   await step("with interception off, a click is left to the native dialog", async () => {

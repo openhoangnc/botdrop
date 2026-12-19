@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>botdrop test frame</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12px; margin: 10px; }
+      .row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+      .row b { font-family: ui-monospace, Menlo, monospace; font-size: 11px; opacity: .75; min-width: 72px; }
+      .got { font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: #1a7f37; }
+      @media (prefers-color-scheme: dark) { .got { color: #3fb950; } }
+      #frame-zone { border: 2px dashed rgba(128,128,128,.6); border-radius: 8px; padding: 14px; text-align: center; }
+      #frame-zone.hot { border-color: #1f6feb; }
+    </style>
+  </head>
+  <body>
+    <div class="row"><b>one file</b><input type="file" id="frame-file" /><span class="got"></span></div>
+    <div class="row"><b>multiple</b><input type="file" id="frame-multi" multiple /><span class="got"></span></div>
+    <div id="frame-zone">Dropzone in a frame</div>
+    <span class="got" id="got-frame-zone"></span>
+
+    <script>
+      // Tells the parent page what arrived, so the harness (and the e2e) can
+      // see results from a cross-origin frame without reaching into it.
+      const where = new URLSearchParams(location.search).get("name") || location.origin;
+      const tell = (event, id, files) =>
+        parent.postMessage({ botdropTest: true, frame: where, event, id, files }, "*");
+      const names = (files) => Array.from(files).map((f) => `${f.name}:${f.size}`);
+
+      document.addEventListener("change", (e) => {
+        const el = e.target;
+        if (!(el instanceof HTMLInputElement) || el.type !== "file") return;
+        el.parentElement.querySelector(".got").textContent = names(el.files).join(", ");
+        tell("change", el.id, names(el.files));
+      });
+
+      const zone = document.getElementById("frame-zone");
+      zone.addEventListener("dragover", (e) => { e.preventDefault(); zone.classList.add("hot"); });
+      zone.addEventListener("dragleave", () => zone.classList.remove("hot"));
+      zone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        zone.classList.remove("hot");
+        document.getElementById("got-frame-zone").textContent = names(e.dataTransfer.files).join(", ");
+        tell("drop", "frame-zone", names(e.dataTransfer.files));
+      });
+
+      // Where things are, so a test can click them from the top page: a point
+      // just inside each element's left edge, asked for when needed because a
+      // frame can be laid out at a placeholder size while it loads.
+      const points = () => Object.fromEntries(
+        ["frame-file", "frame-zone"].map((id) => {
+          const r = document.getElementById(id).getBoundingClientRect();
+          return [id, { x: r.x + Math.min(20, r.width / 2), y: r.y + r.height / 2 }];
+        }),
+      );
+      window.addEventListener("message", (e) => {
+        if (e.source === parent && e.data?.botdropTestPoints) {
+          parent.postMessage({ botdropTest: true, frame: where, event: "points", rects: points() }, "*");
+        }
+      });
+      window.addEventListener("load", () => {
+        parent.postMessage({ botdropTest: true, frame: where, event: "ready", botdrop: Boolean(window.botdrop) }, "*");
+      });
+    </script>
+  </body>
+</html>

@@ -496,7 +496,79 @@ const HANDLERS = {
     return {};
   },
 
+  // Content scripts in iframes: the picker opens in the top frame instead.
+  async hostPicker({ ref, mode, accept, multiple }, sender) {
+    if (!fromTab(sender) || !sender.frameId) throw new Error("not allowed");
+    const request = {
+      type: "showPicker",
+      ref: String(ref),
+      mode: mode === "drop" ? "drop" : "input",
+      accept: String(accept ?? ""),
+      multiple: Boolean(multiple),
+      origin: sender.origin ?? "",
+      documentId: sender.documentId,
+      frameId: sender.frameId,
+    };
+    return { shown: Boolean((await toFrame(sender.tab.id, { frameId: 0 }, request)).shown) };
+  },
+  async deliver({ ref, documentId, frameId, action, entries }, sender) {
+    if (!fromTab(sender) || sender.frameId !== 0) throw new Error("not allowed");
+    const target = documentId ? { documentId } : { frameId };
+    await toFrame(sender.tab.id, target, { type: "deliver", ref, action, entries }, GONE).catch((err) => {
+      throw new Error(/channel closed|No (frame|document)/i.test(err.message) ? GONE : err.message);
+    });
+    return {};
+  },
+  async pickerProgress({ ref, loaded, total }, sender) {
+    if (!fromTab(sender) || !sender.frameId) throw new Error("not allowed");
+    await toFrame(sender.tab.id, { frameId: 0 }, { type: "pickerProgress", ref, loaded, total });
+    return {};
+  },
+  async dropKey(msg, sender) {
+    if (!fromTab(sender) || !sender.frameId) throw new Error("not allowed");
+    await toFrame(sender.tab.id, { frameId: 0 }, { type: "dropHere" });
+    return {};
+  },
+  async pointerAt({ at }, sender) {
+    if (!fromTab(sender) || !sender.frameId) throw new Error("not allowed");
+    const when = Math.min(Number(at) || 0, Date.now());
+    const last = pointerFrames.get(sender.tab.id);
+    if (last && last.at >= when) return {};
+    const target = sender.documentId ? { documentId: sender.documentId } : { frameId: sender.frameId };
+    pointerFrames.set(sender.tab.id, { target, at: when });
+    return {};
+  },
+  async dropAtPointer({ since }, sender) {
+    if (!fromTab(sender) || sender.frameId !== 0) throw new Error("not allowed");
+    const last = pointerFrames.get(sender.tab.id);
+    if (!last || last.at <= Number(since)) return { routed: false };
+    try {
+      await toFrame(sender.tab.id, last.target, { type: "dropHere" });
+      return { routed: true };
+    } catch {
+      return { routed: false }; // that frame has gone
+    }
+  },
+  async dropInto({ nonce }, sender) {
+    if (!fromTab(sender)) throw new Error("not allowed");
+    await toFrame(sender.tab.id, await childFrame(nonce, sender), { type: "dropHere" });
+    return {};
+  },
+  async frameHello({ nonce }, sender) {
+    if (!fromTab(sender) || !sender.frameId || typeof nonce !== "string") throw new Error("not allowed");
+    frameNonces.arrived(nonce, { tabId: sender.tab.id, documentId: sender.documentId, frameId: sender.frameId });
+    return {};
+  },
+
   // Content scripts, on behalf of a page using window.botdrop.
+  // frameOp: a page's attach/attachMany/drop sent into one of its iframes
+  // (botdrop.frame). The frame reads with the page's token for that one call.
+  async frameOp({ nonce, frames, job }, sender) {
+    if (!fromTab(sender) || !Array.isArray(frames)) throw new Error("not allowed");
+    const target = await childFrame(nonce, sender);
+    const res = await toFrame(sender.tab.id, target, { type: "frameOp", frames, job });
+    return { result: res.result };
+  },
   async pageUnlock({ token }, sender) {
     if (!fromTab(sender)) throw new Error("not allowed");
     return { server: describeServer(await serverForToken(token, { forPage: true })) };
@@ -524,6 +596,61 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   );
   return true; // answer asynchronously
 });
+
+const GONE = "the frame that asked for files has gone away";
+
+// tabId -> {target, at}: the iframe the pointer last moved in, for the drop
+// shortcut. In memory only; losing it makes the shortcut drop on the top page.
+const pointerFrames = new Map();
+chrome.tabs.onRemoved.addListener((tabId) => pointerFrames.delete(tabId));
+const NOT_IN_FRAME = "botdrop is not running in that frame (still loading, or a page Chrome keeps extensions out of)";
+
+// A parent frame names one of its iframes by posting it a nonce; the iframe's
+// content script reports the nonce here ("frameHello") and the parent's
+// request carries it. Either message may arrive first.
+const frameNonces = {
+  seen: new Map(), // nonce -> {tabId, documentId, frameId}
+  waiting: new Map(), // nonce -> resolve
+  arrived(nonce, frame) {
+    const wake = this.waiting.get(nonce);
+    if (wake) return wake(frame);
+    this.seen.set(nonce, frame);
+    setTimeout(() => this.seen.delete(nonce), 5000);
+  },
+  take(nonce, ms = 2000) {
+    const frame = this.seen.get(nonce);
+    this.seen.delete(nonce);
+    if (frame) return Promise.resolve(frame);
+    return new Promise((resolve) => {
+      const done = (value) => {
+        clearTimeout(timer);
+        this.waiting.delete(nonce);
+        resolve(value);
+      };
+      const timer = setTimeout(() => done(null), ms);
+      this.waiting.set(nonce, done);
+    });
+  },
+};
+
+/** The child frame of `sender` that answered `nonce`, as a tabs.sendMessage target. */
+async function childFrame(nonce, sender) {
+  const frame = typeof nonce === "string" ? await frameNonces.take(nonce) : null;
+  if (!frame || frame.tabId !== sender.tab.id || frame.frameId === sender.frameId) throw new Error(NOT_IN_FRAME);
+  return frame.documentId ? { documentId: frame.documentId } : { frameId: frame.frameId };
+}
+
+/** Send to one frame's content script in a tab and return its answer. */
+async function toFrame(tabId, target, msg, missing = NOT_IN_FRAME) {
+  let res;
+  try {
+    res = await chrome.tabs.sendMessage(tabId, msg, target);
+  } catch (err) {
+    throw new Error(/Receiving end|Could not establish/.test(errorText(err)) ? missing : errorText(err));
+  }
+  if (!res?.ok) throw new Error(res?.error ?? "no answer from the frame");
+  return res;
+}
 
 function errorText(err) {
   return String(err?.message ?? err);

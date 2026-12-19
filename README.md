@@ -1,12 +1,16 @@
 # botdrop
 
 [![npm](https://img.shields.io/npm/v/botdrop)](https://www.npmjs.com/package/botdrop)
+[![Chrome Web Store](https://img.shields.io/chrome-web-store/v/immnjoomoncmjhnelpehjlmjgpbgjdmi?label=chrome%20web%20store)](https://chromewebstore.google.com/detail/botdrop/immnjoomoncmjhnelpehjlmjgpbgjdmi)
 [![license](https://img.shields.io/npm/l/botdrop)](LICENSE)
 
 ![botdrop: local files into web pages, for AI agents and scripts](.github/social-preview.png)
 
 Let AI browser agents and scripts attach local files to web pages, at any
 size, without the OS file dialog.
+
+I built botdrop because the Claude in Chrome extension cannot upload a file
+larger than 50 MB.
 
 botdrop is a small Node server that serves one folder on `127.0.0.1`, plus a
 Chrome extension. Page scripts get a `window.botdrop` API: `attach`,
@@ -34,9 +38,10 @@ npx botdrop --root ~/Pictures        # run without installing
 npm install -g botdrop               # or install the `botdrop` command
 ```
 
-The extension's Chrome Web Store listing is in review. Until it is live, load
-it from source: clone this repo, open `chrome://extensions`, turn on Developer
-mode, press **Load unpacked** and pick `extension/`.
+Install the extension from the
+[Chrome Web Store](https://chromewebstore.google.com/detail/botdrop/immnjoomoncmjhnelpehjlmjgpbgjdmi).
+To run it from source instead, clone this repo, open `chrome://extensions`,
+turn on Developer mode, press **Load unpacked** and pick `extension/`.
 
 ## Quick start
 
@@ -108,6 +113,7 @@ await window.botdrop.unlock("482-913")
 | `attach(target, paths)` | Sets the files of one `<input type=file>` and fires `input` and `change`. |
 | `attachMany([[target, paths], …])` | Several inputs, one batch of reads. `[{ok, files} \| {ok:false, error}]`. |
 | `drop(target, paths)` | Synthesizes a drag-and-drop of the files onto any element. |
+| `frame(iframe)` | `attach`, `attachMany`, `drop` (and `frame` for nesting) inside an iframe, cross-origin ones included, with this page's unlock. |
 
 `target` is a CSS selector, an element, or a number: the index into
 `document.querySelectorAll('input[type=file]')`. `paths` is a string or an
@@ -154,8 +160,10 @@ Other agents can read the same file as plain Markdown.
 - The extension keeps tokens in session storage (cleared when Chrome quits)
   where pages cannot read them. Every file read is logged in the server's
   terminal.
-- Content scripts run in the top frame only; file inputs inside iframes are not
-  intercepted.
+- Content scripts run in every frame. A click on a file input inside an iframe
+  opens the picker in the top frame, which names the iframe's site when it
+  differs from the page's. `frame()` sends files into an iframe without
+  unlocking it: scripts in the iframe cannot read anything themselves.
 
 ## Development
 
@@ -166,8 +174,9 @@ npm run icons       # re-render extension/icons/*.png from icon.svg
 npm run pack:extension   # dist/botdrop-extension-<version>.zip for the Web Store
 ```
 
-`testpage/` has eight upload slots, a multiple-file input and a dropzone, and
-logs every event it gets. Serve it over http (content scripts don't run on
+`testpage/` has eight upload slots, a multiple-file input, a dropzone and two
+copies of `frame.html` in iframes, one same-origin and one cross-origin. It logs
+every event it gets. Serve it over http (content scripts don't run on
 `file://`):
 
 ```bash

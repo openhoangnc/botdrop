@@ -24,20 +24,23 @@ A 120 MB file takes about a second.
 | Many inputs at once (a row of upload slots) | botdrop `attachMany`, one call |
 | A dropzone with no `<input type=file>` | botdrop `drop` |
 | Bulk local data into a page whose CSP blocks eval or pasting | botdrop `readJSON` / `read` |
+| A file input or dropzone inside an iframe, even a cross-origin one | botdrop `frame(iframe).attach` |
 
 ## What must already be true
 
 1. **The extension is loaded in the browser you drive.** You cannot install it
    yourself. To check, run `typeof window.botdrop` in the page. `"object"`
    means it is there. `"undefined"` means it is missing or inactive on this tab.
-   Ask the user to install the botdrop extension (Chrome Web Store, or
-   `extension/` from https://github.com/openhoangnc/botdrop loaded unpacked at
-   `chrome://extensions`) and reload the tab.
+   Ask the user to install the botdrop extension from the Chrome Web Store
+   (https://chromewebstore.google.com/detail/botdrop/immnjoomoncmjhnelpehjlmjgpbgjdmi)
+   or load `extension/` from https://github.com/openhoangnc/botdrop unpacked at
+   `chrome://extensions`, then reload the tab.
 2. **Your JavaScript runs in the page's main world**, where the page's own
    scripts run. A tool that evaluates in an isolated world will not see
    `window.botdrop`.
-3. **The page is http(s)**, top frame. Content scripts do not run on `file://`,
-   `chrome://` pages or the Chrome Web Store, and inputs inside iframes are out of reach.
+3. **The page is http(s).** Content scripts do not run on `file://`,
+   `chrome://` pages or the Chrome Web Store. Run your JavaScript in the top
+   frame; reach inputs inside iframes with `frame()` (step 3).
 
 ## Steps
 
@@ -113,6 +116,24 @@ const file = await fb.file("doc.pdf")         // a File object
 await fb.stat("renders/final.mp4")   // {exists, isDir, name, path, size, type, mtime}
 ```
 
+### Inputs inside iframes
+
+Unlock and call from the top page. `frame(target)` runs `attach`,
+`attachMany` and `drop` inside one of its iframes, cross-origin ones included.
+`target` is a CSS selector, an `<iframe>` element, or an index into
+`document.querySelectorAll('iframe, frame')`. Targets inside the frame are
+selectors or indexes in the frame's own document.
+
+```js
+await fb.frame("#upload-widget").attach("input[type=file]", "cv.pdf")
+await fb.frame(0).attachMany([[0, "a.png"], [1, "b.png"]])
+await fb.frame("#outer").frame("iframe.editor").drop(".dropzone", "photo.jpg")   // nested
+```
+
+The frame gets only the files; its own scripts stay locked. Passing an element
+from inside a frame to `fb.attach` fails with `that element is inside a frame`:
+use `frame()` instead.
+
 `attach`, `attachMany` and `drop` resolve after the page's `input` and `change`
 events (or drop events) have fired, so the page's framework has seen the files
 when `await` returns. Verify the result the way a user would: look for the
@@ -142,6 +163,9 @@ If you forget, it stops by itself after the idle timeout.
 | `no such file` | Check the path with `stat` or `list`. |
 | `that input takes one file` | The input has no `multiple`. Pass one path. |
 | `no file input at index N`, `nothing matches` | Wrong target. Count `document.querySelectorAll('input[type=file]')`. |
+| `that element is inside a frame` | Use `botdrop.frame(iframe).attach(...)`. |
+| `no frame at index N`, `that element is not an <iframe> or <frame>` | Wrong frame target. Count `document.querySelectorAll('iframe, frame')`. |
+| `botdrop is not running in that frame` | The frame is still loading, or Chrome keeps extensions out of it (a `chrome://` page, the Web Store). Wait for it to load and retry. |
 | `the extension is not active on this page; reload it`, `botdrop was updated; reload this page` | Reload the tab, then unlock again. |
 
 ## Things to know

@@ -16,6 +16,7 @@ class BotdropPicker {
    * @param {"input"|"drop"} o.mode
    * @param {string} o.accept the input's accept attribute
    * @param {boolean} o.multiple
+   * @param {string} [o.origin] set when the files go to an iframe from another site
    * @param {Array} o.servers from the service worker's state
    * @param {(path: string) => Promise<object>} o.stat
    * @param {() => Promise<boolean>} o.unlock opens the toolbar popup
@@ -53,6 +54,7 @@ class BotdropPicker {
           <h1 id="bd-title">${title}</h1>
           <kbd title="Press Esc to cancel">Esc</kbd>
         </header>
+        <p class="from" hidden>Files go to a frame from <b></b></p>
         <input class="path" type="text" spellcheck="false" autocomplete="off" autocapitalize="off"
                aria-label="Path to a file" placeholder="Type a path: /Users/…, ~/…, or relative to a folder below">
         <div class="status" aria-live="polite"></div>
@@ -78,6 +80,11 @@ class BotdropPicker {
     this.noticeEl = $(".notice");
     this.foldersEl = $(".folders");
     this.chipsEl = $(".chips");
+    if (this.o.origin) {
+      // The page is one site, the input another: say who receives the files.
+      $(".from b").textContent = this.o.origin;
+      $(".from").hidden = false;
+    }
     this.addBtn = $(".add");
     this.primaryBtn = $(".primary");
 
@@ -427,6 +434,8 @@ const PICKER_CSS = `
     background: var(--mark); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .12);
   }
   h1 { margin: 0; font: 700 17px/1.2 var(--display); letter-spacing: .01em; color: var(--ink); flex: 1; }
+  .from { margin: -6px 0 12px 28px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+  .from b { font-weight: 600; color: var(--ink); }
   kbd {
     font: 500 11px/1 var(--body); color: var(--muted);
     border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 3px 6px;

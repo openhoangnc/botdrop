@@ -5,7 +5,7 @@ from `npm run pack:extension`.
 
 ## Store listing
 
-**Name** (from the manifest): botdrop
+**Name** (from the manifest): botdrop: Upload Large Files for Claude and AI Agents
 
 **Summary** (from the manifest description, 132 characters max):
 Lets AI agents and scripts attach local files of any size to web pages, and replaces file dialogs with a path picker.
@@ -20,6 +20,7 @@ so AI browser agents, test scripts and people can upload files by path.
 For AI agents and scripts
 • Attach files to any file input, including hidden and multiple-file inputs, with one call: window.botdrop.attach("#upload", "video.mp4")
 • Fill many upload slots at once, drop files onto dropzones, or read local JSON into a page
+• Works inside iframes, cross-origin ones included: window.botdrop.frame("#widget").attach(0, "cv.pdf")
 • No 50 MB cap: files stream in 4 MB chunks, so a large video uploads the same way a small text file does
 • Works with Claude in Chrome, Playwright, Puppeteer, or any tool that runs JavaScript in a page
 
@@ -36,6 +37,8 @@ Paste the token it prints into the toolbar popup, and that folder is available t
 
 Everything stays on your computer. botdrop talks only to servers you start on 127.0.0.1 and sends nothing anywhere else.
 
+botdrop is an independent open-source project, not made by or affiliated with Anthropic.
+
 Source and documentation: https://github.com/openhoangnc/botdrop
 
 ## Privacy practices tab
@@ -47,15 +50,24 @@ Attach local files, served by the user's own botdrop server on 127.0.0.1, to web
 
 - `storage`: keeps the tokens of the user's local botdrop servers (session storage, cleared when Chrome closes) and the on/off setting for the file picker.
 - Host permissions `http://127.0.0.1:8765/*` to `http://127.0.0.1:8784/*`: the extension finds the user's botdrop servers on these local ports and reads the files the user asks for. It contacts no other host.
-- Content scripts on all sites: the user can attach files on any website, so the picker has to be able to open wherever a page opens a file dialog. The scripts act only when a page opens a file dialog after a user click, when the user presses the drop shortcut, or when a page script calls window.botdrop after unlocking with a token.
+- Content scripts on all sites: the user can attach files on any website, so the picker has to be able to open wherever a page opens a file dialog, including in embedded frames. Apart from noting which element is under the mouse pointer (kept in memory, for the drop shortcut), the scripts act only when a page opens a file dialog after a user click, when the user presses the drop shortcut, or when a page script calls window.botdrop after unlocking with a token.
 
 **Remote code:** No. All code ships in the package.
 
-**Data usage:** The extension handles "Website content" only in the sense that it passes files the user picks to the page they are on. Certify: not sold, not used for unrelated purposes, not used for creditworthiness.
+**Data usage:** Tick these two, with these notes:
+
+- "Website content": the extension passes files the user picks to the page they are on.
+- "User activity": it notes the mouse pointer's position on the page, in memory only, to decide where the drop shortcut drops files. Nothing is saved or sent anywhere.
+
+Certify: not sold, not used for unrelated purposes, not used for creditworthiness.
 
 **Privacy policy URL:** https://github.com/openhoangnc/botdrop/blob/main/PRIVACY.md
 
 ## Images
 
-- Icon: `extension/icons/icon-128.png`
-- Screenshots (1280×800): take them from `npm run e2e -- --out <dir>`, which saves the picker and popup in light and dark mode.
+`npm run store:assets` drives the real extension on `store/demo.html` and writes
+these to `dist/store/`:
+
+- Store icon (128×128): `extension/icons/icon-128.png`
+- Screenshots (1280×800): `screenshot-1-picker.png`, `screenshot-2-agent.png`, `screenshot-3-popup.png`
+- Small promo tile (440×280): `promo-small-440x280.png`
